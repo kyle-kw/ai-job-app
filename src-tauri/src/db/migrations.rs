@@ -98,6 +98,7 @@ impl Database {
         Self::migrate_v8(&transaction)?;
         Self::migrate_v9(&transaction)?;
         Self::migrate_v10(&transaction)?;
+        Self::migrate_v11(&transaction)?;
         transaction.commit().map_err(|error| error.to_string())?;
         self.recover_interrupted_tasks()?;
         Ok(())
@@ -680,6 +681,57 @@ impl Database {
                  INSERT INTO schema_migrations(version, applied_at) VALUES (10, datetime('now'));",
             ).map_err(|error| error.to_string())?;
         }
+        Ok(())
+    }
+
+    fn migrate_v11(transaction: &Transaction<'_>) -> Result<(), String> {
+        let applied: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=11)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if applied {
+            return Ok(());
+        }
+
+        let jobs = {
+            let mut statement = transaction
+                .prepare("SELECT id,payload_json FROM jobs WHERE source='boss'")
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|error| error.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?
+        };
+        for (id, payload) in jobs {
+            let mut job: Job = serde_json::from_str(&payload).map_err(|error| error.to_string())?;
+            if !normalize_boss_welfare_tags(&mut job) {
+                continue;
+            }
+            let skills = serde_json::to_string(&job.skills).map_err(|error| error.to_string())?;
+            let welfare = serde_json::to_string(&job.welfare).map_err(|error| error.to_string())?;
+            let meta = JobQueryMetadata::from_job(&job);
+            let fit_job_hash = crate::assistant::fit_job_hash(&job);
+            transaction
+                .prepare_cached(
+                    "UPDATE jobs SET payload_json=json_set(payload_json,'$.skills',json(?1),'$.welfare',json(?2)), \
+                     search_text=?3,fit_job_hash=?4 WHERE id=?5",
+                )
+                .map_err(|error| error.to_string())?
+                .execute(params![skills, welfare, meta.search_text, fit_job_hash, id])
+                .map_err(|error| error.to_string())?;
+        }
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (11, datetime('now'))",
+                [],
+            )
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 }

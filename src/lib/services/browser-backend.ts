@@ -580,7 +580,7 @@ export const browserBackend = {
               registeredCapital: ''
             },
             extractedAt: new Date().toISOString(),
-            extractorVersion: 'job-detail-extraction@1.0.0'
+            extractorVersion: 'job-detail-extraction@1.1.0'
           }
         }));
       }

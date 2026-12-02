@@ -1160,6 +1160,19 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(job["degree"], "大专")
         self.assertEqual(worker.normalize_job({"job_labels": "年终奖"})["experience"], "")
 
+    def test_job_normalization_separates_welfare_from_list_and_detail_skills(self):
+        job = worker.normalize_job(
+            {
+                "skills": "五险 一金 | 年终奖 | 餐补 | Figma | 薪酬福利设计 | 专项假期",
+                "welfare": "五险一金 | 专项假期",
+            },
+            {"skill_tags": ["Figma", "带薪假期", "周末双休", "交互设计"]},
+        )
+        self.assertEqual(job["skills"], ["Figma", "薪酬福利设计", "交互设计"])
+        self.assertEqual(
+            job["welfare"], ["五险一金", "专项假期", "年终奖", "餐补", "带薪假期", "周末双休"]
+        )
+
     def test_unknown_city_is_rejected_before_browser_connection(self):
         class FakeBoss:
             DEFAULT_CDP_DATA_DIR = "fake-profile"

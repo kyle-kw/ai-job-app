@@ -99,6 +99,8 @@ def main() -> int:
             "--hidden-import",
             "vendor.boss_cdp_raw",
             "--add-data",
+            f"{SIDECAR / 'boss_welfare_tags.txt'}{os.pathsep}.",
+            "--add-data",
             f"{SIDECAR / 'vendor' / 'city_codes.json'}{os.pathsep}vendor",
             "--distpath",
             str(dist_path),

@@ -370,7 +370,7 @@ pub async fn start_job_detail_extraction(
             {
                 Ok(mut details) => {
                     details.extracted_at = time::shanghai_rfc3339();
-                    details.extractor_version = "job-detail-extraction@1.0.0".into();
+                    details.extractor_version = "job-detail-extraction@1.1.0".into();
                     match db.update_job(&job.id, |stored| stored.structured_details = Some(details))
                     {
                         Ok(()) => succeeded += 1,

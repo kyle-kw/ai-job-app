@@ -25,7 +25,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 mod providers;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 10;
+pub const CURRENT_SCHEMA_VERSION: i64 = 11;
 
 // The first bound parameter is the current resume/model context, shared by all job queries.
 const SCORED_JOBS_SQL: &str = "WITH scored_jobs AS (
@@ -265,6 +265,36 @@ mod jobs;
 mod migrations;
 mod reports;
 mod resumes;
+
+fn normalize_boss_welfare_tags(job: &mut Job) -> bool {
+    if job.source != "boss" {
+        return false;
+    }
+    const KNOWN_WELFARE: &str = include_str!("../../sidecar/boss_welfare_tags.txt");
+    let tag_key = |label: &str| {
+        label
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let mut welfare_keys: HashSet<_> = job.welfare.iter().map(|label| tag_key(label)).collect();
+    let original_count = job.skills.len();
+    job.skills.retain(|tag| {
+        let key = tag_key(tag);
+        if welfare_keys.contains(&key) {
+            return false;
+        }
+        if KNOWN_WELFARE.lines().any(|label| label == key) {
+            welfare_keys.insert(key);
+            job.welfare.push(tag.trim().to_string());
+            return false;
+        }
+        true
+    });
+    job.skills.len() != original_count
+}
+
 fn upsert_job_in_transaction(
     transaction: &Transaction<'_>,
     mut job: Job,
@@ -322,6 +352,7 @@ fn upsert_job_in_transaction(
         job.is_new = true;
         stats.inserted = 1;
     }
+    normalize_boss_welfare_tags(&mut job);
     let payload = serde_json::to_string(&job).map_err(|error| error.to_string())?;
     let meta = JobQueryMetadata::from_job(&job);
     let job_hash = crate::assistant::fit_job_hash(&job);
@@ -1636,6 +1667,77 @@ mod tests {
                 .as_ref()
                 .map(|details| details.job_description.as_str()),
             Some("清理后的职位描述")
+        );
+    }
+
+    #[test]
+    fn boss_welfare_is_removed_from_skills_on_upsert_and_migration() {
+        let dir = tempdir().unwrap();
+        let db = Database::new(dir.path().join("test.db"));
+        db.initialize().unwrap();
+        let mut legacy = job("mixed-tags", "20-30K");
+        legacy.skills = vec!["Figma".into(), "五险 一金".into(), "年终奖".into()];
+        legacy.welfare = vec!["五险一金".into()];
+        db.upsert_scrape_list_job(legacy.clone(), "UI设计").unwrap();
+        let saved = db.get_job(&legacy.id).unwrap().unwrap();
+        assert_eq!(saved.skills, vec!["Figma"]);
+        assert_eq!(saved.welfare, vec!["五险一金", "年终奖"]);
+
+        let old_job_hash = crate::assistant::fit_job_hash(&legacy);
+        let old_search_text = JobQueryMetadata::from_job(&legacy).search_text;
+        {
+            let connection = db.connect().unwrap();
+            connection
+                .execute(
+                    "UPDATE jobs SET payload_json=?1,search_text=?2,fit_job_hash=?3 WHERE id=?4",
+                    params![
+                        serde_json::to_string(&legacy).unwrap(),
+                        old_search_text,
+                        old_job_hash,
+                        legacy.id
+                    ],
+                )
+                .unwrap();
+            connection
+                .execute("DELETE FROM schema_migrations WHERE version=11", [])
+                .unwrap();
+        }
+        let resume = resume(vec![]);
+        db.save_resume(&resume).unwrap();
+        let mut cached = fit(80);
+        cached.input_hash = crate::assistant::fit_input_hash(&legacy, &resume, None);
+        db.save_job_fit(
+            &legacy.id,
+            cached,
+            &old_job_hash,
+            &crate::assistant::fit_context_hash(&resume, None),
+        )
+        .unwrap();
+        db.set_job_application(&legacy.id, JobApplicationStatus::Applied, "已投递".into())
+            .unwrap();
+
+        db.initialize().unwrap();
+        db.initialize().unwrap();
+        assert_eq!(db.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+        let migrated = db.get_job(&legacy.id).unwrap().unwrap();
+        assert_eq!(migrated.skills, saved.skills);
+        assert_eq!(migrated.welfare, saved.welfare);
+        assert_eq!(migrated.fit.unwrap().cache_status, "stale");
+        assert_eq!(
+            migrated.application.unwrap().status,
+            JobApplicationStatus::Applied
+        );
+        let options = db.list_job_filter_options().unwrap();
+        assert_eq!(options.skills.len(), 1);
+        assert_eq!(options.skills[0].label, "Figma");
+        assert_eq!(
+            db.list_jobs_page(&JobQuery {
+                query: "年终奖".into(),
+                ..JobQuery::default()
+            })
+            .unwrap()
+            .total,
+            0
         );
     }
 

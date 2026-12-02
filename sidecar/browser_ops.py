@@ -25,12 +25,22 @@ except ImportError:
 
 _active_boss: Any | None = None
 _cleaning_boss = False
+_BOSS_WELFARE_TAGS = set(
+    pathlib.Path(__file__)
+    .with_name("boss_welfare_tags.txt")
+    .read_text(encoding="utf-8")
+    .splitlines()
+)
 
 
 def split_pipe(value: Any) -> list[str]:
     if isinstance(value, list):
         return [str(item).strip() for item in value if str(item).strip()]
     return [part.strip() for part in str(value or "").split("|") if part.strip()]
+
+
+def welfare_tag_key(label: str) -> str:
+    return "".join(label.lower().split())
 
 
 def stable_job_id(external_id: str, company: str, title: str, location: str) -> str:
@@ -64,9 +74,19 @@ def normalize_job(raw: dict[str, Any], detail: dict[str, Any] | None = None) -> 
     company = str(detail.get("company") or company)
     title = str(raw.get("title") or detail.get("title") or "")
     location = str(raw.get("location") or detail.get("location") or "")
-    skills = split_pipe(raw.get("skills"))
-    skills.extend(str(item) for item in detail.get("skill_tags", []) if str(item).strip())
-    skills = list(dict.fromkeys(skills))
+    tags = split_pipe(raw.get("skills")) + split_pipe(detail.get("skill_tags"))
+    skills = []
+    welfare = split_pipe(raw.get("welfare"))
+    welfare_keys = {welfare_tag_key(item) for item in welfare}
+    for tag in dict.fromkeys(tags):
+        key = welfare_tag_key(tag)
+        if key in welfare_keys:
+            continue
+        if key in _BOSS_WELFARE_TAGS:
+            welfare.append(tag)
+            welfare_keys.add(key)
+        else:
+            skills.append(tag)
     seen = now()
     return {
         "id": stable_job_id(external_id, company, title, location),
@@ -82,7 +102,7 @@ def normalize_job(raw: dict[str, Any], detail: dict[str, Any] | None = None) -> 
         "companyStage": str(raw.get("company_stage") or ""),
         "industry": str(raw.get("company_industry") or ""),
         "skills": skills,
-        "welfare": split_pipe(raw.get("welfare")),
+        "welfare": welfare,
         "description": str(detail.get("jd") or ""),
         "sourceUrl": str(raw.get("job_link") or detail.get("job_link") or detail.get("link") or ""),
         "bossName": None,
