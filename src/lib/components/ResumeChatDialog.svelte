@@ -9,8 +9,8 @@
     Sparkles,
     X
   } from 'lucide-svelte';
-  import { backend } from '$lib/services/backend';
-  import { modalFocus } from '$lib/modal-focus';
+  import { backend } from '#lib/services/backend';
+  import { modalFocus } from '#lib/modal-focus';
   import type {
     JobOption,
     MarketResumeContextRequest,
@@ -20,7 +20,7 @@
     ResumeFactCandidate,
     ResumeProfile,
     ResumeTargetRef
-  } from '$lib/types';
+  } from '#lib/types';
 
   export let open = false;
   export let resume: ResumeProfile | null = null;

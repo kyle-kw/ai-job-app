@@ -1,7 +1,7 @@
 import { get, writable } from 'svelte/store';
-import type { CompanyScaleFilterCode } from '$lib/job-filters';
-import { availableProviderConfigs } from '$lib/provider-policy';
-import type { BootstrapSnapshot, Job, JobSort, ScrapeRun } from '$lib/types';
+import type { CompanyScaleFilterCode } from '#lib/job-filters';
+import { availableProviderConfigs } from '#lib/provider-policy';
+import type { BootstrapSnapshot, Job, JobSort, ScrapeRun } from '#lib/types';
 
 export const JOB_LIST_SCROLL_SELECTOR = '.job-list';
 export const JOB_DETAIL_SCROLL_SELECTOR = '.job-detail';
@@ -110,6 +110,7 @@ export function jobsViewKeyFromSearch(searchParams: URLSearchParams): string {
     skill,
     city,
     experience,
+    application: searchParams.get('application') ?? '',
     salaryBand: normalizedBand
   });
 }

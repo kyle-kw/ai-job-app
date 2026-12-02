@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { replaceState } from '$app/navigation';
-import { mockJobs, mockSnapshot } from '$lib/mock-data';
-import { backend } from '$lib/services/backend';
-import { snapshot } from '$lib/stores/app';
+import { goto, replaceState } from '$app/navigation';
+import { mockJobs, mockSnapshot } from '#lib/mock-data';
+import { backend } from '#lib/services/backend';
+import { snapshot } from '#lib/stores/app';
 import JobPage from './+page.svelte';
 
 const navigationMocks = vi.hoisted(() => ({
@@ -13,7 +13,8 @@ const navigationMocks = vi.hoisted(() => ({
 }));
 vi.mock('$app/navigation', () => ({
   replaceState: navigationMocks.replaceState,
-  beforeNavigate: vi.fn()
+  beforeNavigate: vi.fn(),
+  goto: vi.fn().mockResolvedValue(undefined)
 }));
 
 const cities = [
@@ -238,6 +239,7 @@ describe('job scraping controls', () => {
       expect(within(city).getByRole('option', { name: '杭州' })).toBeInTheDocument()
     );
     await fireEvent.change(city, { target: { value: '杭州' } });
+    await fireEvent.click(screen.getByRole('button', { name: '更多筛选' }));
     await fireEvent.click(screen.getByRole('checkbox', { name: '只看无原始详情' }));
 
     await waitFor(() =>
@@ -300,6 +302,7 @@ describe('job scraping controls', () => {
     render(JobPage);
 
     expect(screen.getByText(/AI Agent · .* · 新增 38/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: '更多筛选' }));
     await fireEvent.click(screen.getByRole('checkbox', { name: '最近一次抓取新增' }));
     await waitFor(() =>
       expect(listJobsPage).toHaveBeenLastCalledWith(
@@ -324,6 +327,7 @@ describe('job scraping controls', () => {
     const listJobsPage = vi.spyOn(backend, 'listJobsPage');
     render(JobPage);
 
+    await fireEvent.click(screen.getByRole('button', { name: '更多筛选' }));
     await fireEvent.click(screen.getByRole('button', { name: '技能筛选' }));
     const search = await screen.findByLabelText('搜索技能');
     await fireEvent.input(search, { target: { value: 'Python' } });
@@ -366,6 +370,7 @@ describe('job scraping controls', () => {
       )
     );
 
+    await fireEvent.click(await screen.findByRole('button', { name: '更多岗位操作' }));
     const deleteButton = await screen.findByRole('button', { name: '删除岗位' });
     await fireEvent.click(deleteButton);
     expect(await screen.findByRole('heading', { name: '确认删除岗位' })).toBeInTheDocument();
@@ -400,6 +405,7 @@ describe('job scraping controls', () => {
     render(JobPage);
 
     expect(screen.queryByRole('button', { name: /删除无详情岗位/ })).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: '更多筛选' }));
     await fireEvent.click(screen.getByRole('checkbox', { name: '只看无原始详情' }));
     const bulkButton = await screen.findByRole('button', { name: '删除无详情岗位（1）' });
     await fireEvent.click(bulkButton);
@@ -462,5 +468,37 @@ describe('job scraping controls', () => {
     for (const key of ['from', 'window', 'keyword', 'skill', 'experience', 'salaryBand']) {
       expect(cleared.searchParams.has(key)).toBe(false);
     }
+  });
+  it('saves tracking on the selected job and filters to that status', async () => {
+    snapshot.set(structuredClone(mockSnapshot));
+    const save = vi.spyOn(backend, 'setJobApplication');
+    render(JobPage);
+    await fireEvent.click(await screen.findByRole('button', { name: '未跟进' }));
+    const dialog = within(screen.getByRole('dialog', { name: '投递跟进' }));
+    await fireEvent.change(dialog.getByLabelText('跟进状态'), { target: { value: 'to-apply' } });
+    await fireEvent.input(dialog.getByLabelText('跟进备注'), { target: { value: '周五联系' } });
+    await fireEvent.click(dialog.getByRole('button', { name: '保存跟进' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('job-1', 'to-apply', '周五联系'));
+    expect(await screen.findByText('周五联系')).toBeInTheDocument();
+    await fireEvent.change(screen.getByLabelText('投递状态'), { target: { value: 'to-apply' } });
+    await waitFor(() => expect(screen.getByLabelText('当前结果 1')).toBeInTheDocument());
+  });
+
+  it('creates and reopens the same job-bound resume from its detail', async () => {
+    snapshot.set(structuredClone(mockSnapshot));
+    const create = vi.spyOn(backend, 'createResumeVariant');
+    const view = render(JobPage);
+    await fireEvent.click(await screen.findByRole('button', { name: '创建岗位简历' }));
+    await waitFor(() =>
+      expect(goto).toHaveBeenCalledWith(expect.stringMatching(/^\/resume\?variantId=/))
+    );
+    const url = vi.mocked(goto).mock.calls.at(-1)?.[0];
+    view.unmount();
+    render(JobPage);
+    await fireEvent.click(await screen.findByRole('button', { name: '打开岗位简历' }));
+    await waitFor(() => expect(goto).toHaveBeenLastCalledWith(url));
+    expect(create).toHaveBeenCalledTimes(1);
+    const variants = await backend.listResumeVariants();
+    await backend.deleteResumeVariant(variants[0].id);
   });
 });

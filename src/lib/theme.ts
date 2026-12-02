@@ -1,4 +1,4 @@
-import type { AppTheme } from '$lib/types';
+import type { AppTheme } from '#lib/types';
 
 export type ResolvedAppTheme = Exclude<AppTheme, 'system'> | 'dark';
 

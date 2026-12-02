@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaultProviders } from '$lib/mock-data';
-import { availableProviderConfigs } from '$lib/provider-policy';
+import { defaultProviders } from '#lib/mock-data';
+import { availableProviderConfigs } from '#lib/provider-policy';
 
 describe('provider distribution policy', () => {
   it('keeps Xiaomi and OpenAI-compatible presets in development', () => {

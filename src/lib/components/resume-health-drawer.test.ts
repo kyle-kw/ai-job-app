@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ResumeHealthReport } from '$lib/types';
+import type { ResumeHealthReport } from '#lib/types';
 import ResumeHealthDrawer from './ResumeHealthDrawer.svelte';
 
 afterEach(() => cleanup());

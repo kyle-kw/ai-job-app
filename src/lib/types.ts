@@ -20,6 +20,19 @@ export interface TaskRun {
   createdAt: string;
   updatedAt: string;
   logs: string[];
+  fitBatchResult?: FitBatchResult | null;
+}
+
+export interface FitBatchResult {
+  ai: number;
+  local: number;
+  cached: number;
+  failures: { jobId: string; reason: string }[];
+}
+
+export interface FitBatchRetryResult {
+  taskId: string | null;
+  skipped: number;
 }
 
 export type TaskEvent = TaskRun;
@@ -32,6 +45,14 @@ export interface SearchSpec {
   experience?: string;
   degree?: string;
   companyScale?: string;
+}
+
+export type JobApplicationStatus = 'untracked' | 'to-apply' | 'applied' | 'interviewing' | 'closed';
+
+export interface JobApplication {
+  status: JobApplicationStatus;
+  note: string;
+  updatedAt: string;
 }
 
 export interface Job {
@@ -60,6 +81,7 @@ export interface Job {
   greeting?: string | null;
   patches?: ResumePatch[];
   structuredDetails?: JobStructuredDetails | null;
+  application?: JobApplication | null;
 }
 
 export interface BusinessInformation {
@@ -392,6 +414,7 @@ export interface JobQuery {
   salaryBand?: ReportSalaryBand;
   sort?: JobSort;
   cursor?: string | null;
+  applicationStatus?: JobApplicationStatus;
 }
 
 export interface JobPage {

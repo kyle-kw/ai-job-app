@@ -10,7 +10,7 @@ import type {
   ScrapeRun,
   ScrapeSampleSummary,
   SearchSpec
-} from '$lib/types';
+} from '#lib/types';
 
 const fallback = (value: string) => value.trim() || '未注明';
 const cityOf = (value: string) => value.split('·')[0]?.trim() || '未注明';

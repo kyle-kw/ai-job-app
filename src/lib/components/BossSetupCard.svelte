@@ -8,7 +8,7 @@
     UserRoundCheck,
     XCircle
   } from 'lucide-svelte';
-  import { setupBoss, snapshot } from '$lib/stores/app';
+  import { setupBoss, snapshot } from '#lib/stores/app';
 
   export let eyebrow = '步骤 1';
   export let title = '登录 BOSS 直聘';

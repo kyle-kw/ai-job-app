@@ -73,26 +73,12 @@ struct ModelResumeCoverageItem {
     rationale: String,
 }
 
-pub(crate) fn mark_fit_cache_status(
-    jobs: &mut [Job],
-    resume: Option<&ResumeProfile>,
-    provider: Option<&AiProviderConfig>,
-) {
-    for job in jobs {
-        let expected_hash = resume.map(|resume| fit_input_hash(job, resume, provider));
-        let Some(fit) = job.fit.as_mut() else {
-            continue;
-        };
-        if resume.is_none() {
-            fit.cache_status = "stale".into();
-            continue;
-        }
-        if fit.input_hash.is_empty() {
-            fit.cache_status = "legacy".into();
-            continue;
-        }
-        fit.cache_status = if expected_hash.as_deref() == Some(fit.input_hash.as_str()) {
+pub(crate) fn mark_fit_cache_status(job: &mut Job, effective_score: Option<i64>) {
+    if let Some(fit) = job.fit.as_mut() {
+        fit.cache_status = if effective_score.is_some() {
             "fresh"
+        } else if fit.input_hash.is_empty() {
+            "legacy"
         } else {
             "stale"
         }
@@ -318,31 +304,59 @@ fn fit_report_uses_chinese(report: &FitReport) -> bool {
         && report.gaps.iter().all(|item| contains_han(item))
 }
 
-fn fit_input_hash(
+fn fit_job_inputs(job: &Job) -> Value {
+    let mut skills = job.skills.clone();
+    skills.sort_by_key(|value| value.to_lowercase());
+    skills.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    json!({
+        "title": job.title,
+        "salary": job.salary,
+        "location": job.location,
+        "experience": job.experience,
+        "degree": job.degree,
+        "companyScale": job.company_scale,
+        "industry": job.industry,
+        "skills": skills,
+        "description": job.description,
+        "requirements": job.structured_details.as_ref().map(|value| &value.requirements)
+    })
+}
+
+fn fit_provider_input(provider: Option<&AiProviderConfig>) -> Value {
+    provider
+        .map(|value| json!({"id":value.id,"baseUrl":value.base_url,"model":value.model}))
+        .unwrap_or_else(|| json!("local-fit-v1"))
+}
+
+pub(crate) fn fit_job_hash(job: &Job) -> String {
+    hash_json(&fit_job_inputs(job))
+}
+
+pub(crate) fn fit_context_hash(
+    resume: &ResumeProfile,
+    provider: Option<&AiProviderConfig>,
+) -> String {
+    hash_json(&json!({
+        "resumeId": resume.id,
+        "resumeVersion": resume.version,
+        "preferences": resume.preferences,
+        "provider": fit_provider_input(provider),
+        "skillVersion": FIT_SKILL_VERSION
+    }))
+}
+
+// Keep the combined input hash readable for reports saved by earlier versions.
+pub(crate) fn fit_input_hash(
     job: &Job,
     resume: &ResumeProfile,
     provider: Option<&AiProviderConfig>,
 ) -> String {
-    let mut skills = job.skills.clone();
-    skills.sort_by_key(|value| value.to_lowercase());
-    skills.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
     hash_json(&json!({
-        "job": {
-            "title": job.title,
-            "salary": job.salary,
-            "location": job.location,
-            "experience": job.experience,
-            "degree": job.degree,
-            "companyScale": job.company_scale,
-            "industry": job.industry,
-            "skills": skills,
-            "description": job.description,
-            "requirements": job.structured_details.as_ref().map(|value| &value.requirements)
-        },
+        "job": fit_job_inputs(job),
         "resumeId": resume.id,
         "resumeVersion": resume.version,
         "preferences": resume.preferences,
-        "provider": provider.map(|value| json!({"id":value.id,"baseUrl":value.base_url,"model":value.model})).unwrap_or_else(|| json!("local-fit-v1")),
+        "provider": fit_provider_input(provider),
         "skillVersion": FIT_SKILL_VERSION
     }))
 }
@@ -651,6 +665,7 @@ fn new_task(kind: &str, title: &str) -> TaskRun {
         progress: 0,
         message: "等待开始".into(),
         recoverable_error: None,
+        fit_batch_result: None,
         created_at: now.clone(),
         updated_at: now,
         logs: vec![],

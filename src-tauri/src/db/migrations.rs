@@ -96,6 +96,8 @@ impl Database {
         Self::migrate_v6(&transaction)?;
         Self::migrate_v7(&transaction)?;
         Self::migrate_v8(&transaction)?;
+        Self::migrate_v9(&transaction)?;
+        Self::migrate_v10(&transaction)?;
         transaction.commit().map_err(|error| error.to_string())?;
         self.recover_interrupted_tasks()?;
         Ok(())
@@ -597,6 +599,87 @@ impl Database {
                 "#,
             )
             .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn migrate_v9(transaction: &Transaction<'_>) -> Result<(), String> {
+        let applied: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=9)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if applied {
+            return Ok(());
+        }
+        transaction
+            .execute_batch(
+                "ALTER TABLE jobs ADD COLUMN fit_job_hash TEXT;
+             ALTER TABLE jobs ADD COLUMN fit_result_job_hash TEXT;
+             ALTER TABLE jobs ADD COLUMN fit_context_hash TEXT;",
+            )
+            .map_err(|error| error.to_string())?;
+        let resume = Self::active_resume_in(transaction)?;
+        let provider = Self::default_provider_in(transaction)?;
+        let context = resume
+            .as_ref()
+            .map(|resume| crate::assistant::fit_context_hash(resume, provider.as_ref()));
+        let mut statement = transaction
+            .prepare("SELECT id,payload_json FROM jobs")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| error.to_string())?;
+        let mut update = transaction.prepare(
+            "UPDATE jobs SET fit_job_hash=?1,fit_result_job_hash=?2,fit_context_hash=?3 WHERE id=?4",
+        ).map_err(|error| error.to_string())?;
+        for row in rows {
+            let (id, payload) = row.map_err(|error| error.to_string())?;
+            let job: Job = serde_json::from_str(&payload).map_err(|error| error.to_string())?;
+            let job_hash = crate::assistant::fit_job_hash(&job);
+            let valid = job
+                .fit
+                .as_ref()
+                .zip(resume.as_ref())
+                .is_some_and(|(fit, resume)| {
+                    fit.input_hash
+                        == crate::assistant::fit_input_hash(&job, resume, provider.as_ref())
+                });
+            let result_job = valid.then_some(job_hash.as_str());
+            let result_context = context.as_deref().filter(|_| valid);
+            update
+                .execute(params![job_hash, result_job, result_context, id])
+                .map_err(|error| error.to_string())?;
+        }
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (9, datetime('now'))",
+                [],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn migrate_v10(transaction: &Transaction<'_>) -> Result<(), String> {
+        let applied: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=10)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !applied {
+            transaction.execute_batch(
+                "ALTER TABLE jobs ADD COLUMN application_status TEXT NOT NULL DEFAULT 'untracked';
+                 ALTER TABLE jobs ADD COLUMN application_note TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE jobs ADD COLUMN application_updated_at TEXT;
+                 CREATE INDEX IF NOT EXISTS idx_jobs_application_status ON jobs(application_status);
+                 INSERT INTO schema_migrations(version, applied_at) VALUES (10, datetime('now'));",
+            ).map_err(|error| error.to_string())?;
+        }
         Ok(())
     }
 }

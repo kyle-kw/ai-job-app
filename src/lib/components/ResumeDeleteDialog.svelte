@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AlertTriangle, Trash2, X } from 'lucide-svelte';
-  import { modalFocus } from '$lib/modal-focus';
+  import { modalFocus } from '#lib/modal-focus';
 
   export let open = false;
   export let itemLabel = '';

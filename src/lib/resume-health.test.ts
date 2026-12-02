@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mockResume } from '$lib/mock-data';
-import { analyzeResumeHealth } from '$lib/resume-health';
+import { mockResume } from '#lib/mock-data';
+import { analyzeResumeHealth } from '#lib/resume-health';
 
 describe('resume health', () => {
   it('finds missing identity, invalid dates, duplicate skills and empty bullets locally', () => {

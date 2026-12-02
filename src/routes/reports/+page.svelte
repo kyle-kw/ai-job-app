@@ -21,13 +21,13 @@
     TrendingUp,
     WalletCards
   } from 'lucide-svelte';
-  import ReportBars from '$lib/components/ReportBars.svelte';
-  import ReportChartsPanel from '$lib/components/reports/ReportChartsPanel.svelte';
-  import ReportCompetitivenessPanel from '$lib/components/reports/ReportCompetitivenessPanel.svelte';
-  import ReportInterviewPanel from '$lib/components/reports/ReportInterviewPanel.svelte';
-  import ReportScopePanel from '$lib/components/reports/ReportScopePanel.svelte';
-  import { chooseLocalExportPath, localExportStamp } from '$lib/export-file';
-  import { backend } from '$lib/services/backend';
+  import ReportBars from '#lib/components/ReportBars.svelte';
+  import ReportChartsPanel from '#lib/components/reports/ReportChartsPanel.svelte';
+  import ReportCompetitivenessPanel from '#lib/components/reports/ReportCompetitivenessPanel.svelte';
+  import ReportInterviewPanel from '#lib/components/reports/ReportInterviewPanel.svelte';
+  import ReportScopePanel from '#lib/components/reports/ReportScopePanel.svelte';
+  import { chooseLocalExportPath, localExportStamp } from '#lib/export-file';
+  import { backend } from '#lib/services/backend';
   import type {
     InterviewPreparationState,
     JobDataReport,
@@ -35,7 +35,7 @@
     ReportCompetitivenessState,
     ReportKeyword,
     ReportSalaryBand
-  } from '$lib/types';
+  } from '#lib/types';
 
   const HISTORICAL_UNCLASSIFIED_KEY = '__historical_unclassified__';
 
@@ -470,6 +470,547 @@
       </div>
     </section>
   {:else}
+    {#if loading}
+      <div class="space-y-5">
+        <div class="skeleton h-40 rounded-2xl"></div>
+        <div class="grid grid-cols-4 gap-4">
+          {#each [1, 2, 3, 4] as _}<div class="skeleton h-28 rounded-2xl"></div>{/each}
+        </div>
+        <div class="grid grid-cols-2 gap-5">
+          <div class="skeleton h-80 rounded-2xl"></div>
+          <div class="skeleton h-80 rounded-2xl"></div>
+        </div>
+      </div>
+    {:else if error}
+      <section class="panel grid min-h-72 place-items-center p-8 text-center">
+        <div>
+          <Database size={28} class="mx-auto mb-3 text-brand" />
+          <h3 class="section-title">本地报告生成失败</h3>
+          <p class="mt-2 text-sm body-muted">{error}</p>
+          <button class="btn mt-5" on:click={loadReport}>重试</button>
+        </div>
+      </section>
+    {:else if !report || report.totalJobs === 0}
+      <section class="panel grid min-h-[420px] place-items-center p-8 text-center">
+        <div class="max-w-md">
+          <span
+            class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl"
+            style="background: var(--brand-soft); color: var(--brand);"
+            ><BarChart3 size={25} /></span
+          >
+          <h3 class="text-lg font-semibold">所选关键词暂无岗位数据</h3>
+          <p class="mt-2 text-sm leading-6 body-muted">
+            可以调整上方关键词，或完成新一轮岗位抓取。
+          </p>
+          <a href="/jobs" class="btn-primary mt-5">前往岗位库</a>
+        </div>
+      </section>
+    {:else}
+      <section
+        class="relative overflow-hidden rounded-[24px] border p-7 shadow-panel"
+        style="border-color: var(--line); background: linear-gradient(120deg, var(--panel), var(--brand-faint));"
+      >
+        <div class="dot-grid pointer-events-none absolute inset-y-0 right-0 w-1/3 opacity-40"></div>
+        <div class="relative flex items-end justify-between gap-8">
+          <div>
+            <div
+              class="mb-3 inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-xs font-semibold"
+              style="background: var(--brand-soft); color: var(--brand);"
+            >
+              <CheckCircle2 size={13} />本次岗位样本观察
+            </div>
+            <h3 class="text-[24px] font-semibold tracking-[-0.03em]">
+              {report.totalJobs} 个本地去重岗位样本
+            </h3>
+            {#if report.topSkills.length}
+              <p class="mt-2 text-sm leading-6 text-ink">
+                样本中的常见技能包括 {report.topSkills
+                  .slice(0, 3)
+                  .map((skill) => skill.label)
+                  .join('、')}。
+              </p>
+            {/if}
+            <p class="mt-2 text-sm body-muted">
+              关键词 {selectedKeywordLabels.join('、')} · 数据范围 {report.dataFrom ?? '未知'} 至 {report.dataTo ??
+                '未知'} · {generatedTime(report.generatedAt)} 生成
+            </p>
+          </div>
+          <div class="flex items-center gap-2 text-xs body-muted">
+            <CalendarRange size={15} />Asia/Shanghai
+          </div>
+        </div>
+      </section>
+
+      <section class="mt-5 grid grid-cols-4 gap-4">
+        <article class="panel-flat p-5">
+          <div class="mb-4 flex items-center justify-between">
+            <span class="text-xs font-semibold body-muted">本地去重岗位样本</span><Database
+              size={17}
+              class="text-brand"
+            />
+          </div>
+          <strong class="text-[27px] font-semibold tabular-nums">{report.totalJobs}</strong>
+          <p class="mt-1 text-xs body-muted">按岗位 ID 去重</p>
+        </article>
+        <article class="panel-flat p-5">
+          <div class="mb-4 flex items-center justify-between">
+            <span class="text-xs font-semibold body-muted">招聘公司</span><Building2
+              size={17}
+              class="text-brand"
+            />
+          </div>
+          <strong class="text-[27px] font-semibold tabular-nums">{report.totalCompanies}</strong>
+          <p class="mt-1 text-xs body-muted">覆盖 {report.totalCities} 个城市</p>
+        </article>
+        <article class="panel-flat p-5">
+          <div class="mb-4 flex items-center justify-between">
+            <span class="text-xs font-semibold body-muted">月薪中点中位数</span><WalletCards
+              size={17}
+              class="text-brand"
+            />
+          </div>
+          <strong class="text-[27px] font-semibold tabular-nums"
+            >{salary(report.salary.medianMidK)}</strong
+          >
+          <p class="mt-1 text-xs body-muted">{report.salary.sampleCount} 个可解析样本</p>
+        </article>
+        <article class="panel-flat p-5">
+          <div class="mb-4 flex items-center justify-between">
+            <span class="text-xs font-semibold body-muted">岗位详情覆盖</span><FileCheck2
+              size={17}
+              class="text-brand"
+            />
+          </div>
+          <strong class="text-[27px] font-semibold tabular-nums"
+            >{report.detailCoverage.toFixed(1)}%</strong
+          >
+          <p class="mt-1 text-xs body-muted">{report.detailJobs} 个岗位含 JD</p>
+        </article>
+      </section>
+
+      <section class="mt-5 panel p-6">
+        <div class="mb-4 flex items-center gap-2">
+          <Sparkles size={17} class="text-brand" />
+          <h3 class="section-title">先看本地结论</h3>
+        </div>
+        <div class="grid grid-cols-2 gap-x-8 gap-y-3">
+          {#each report.insights as insight}<div class="flex gap-3 text-sm leading-6">
+              <span class="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style="background: var(--brand);"
+              ></span>
+              <p>{insight}</p>
+            </div>{/each}
+        </div>
+      </section>
+
+      <section class="panel mt-5 p-6" aria-labelledby="sample-quality-title">
+        <div class="mb-5">
+          <p class="eyebrow">Sample quality</p>
+          <h3 id="sample-quality-title" class="section-title mt-1">样本质量与限制</h3>
+          <p class="mt-1 text-xs leading-5 body-muted">
+            覆盖率只描述当前本地样本中有多少岗位具备对应字段，不会通过再次访问 BOSS 补齐。
+          </p>
+        </div>
+        <div class="grid grid-cols-5 gap-3">
+          {#each [{ label: '岗位详情', metric: report.sampleQuality.detail }, { label: '薪资', metric: report.sampleQuality.salary }, { label: '技能', metric: report.sampleQuality.skill }, { label: '经验', metric: report.sampleQuality.experience }, { label: '学历', metric: report.sampleQuality.degree }] as item}
+            <article class="rounded-xl p-4 surface-soft">
+              <span class="text-xs body-muted">{item.label}</span><strong
+                class="mt-2 block text-xl tabular-nums">{item.metric.coverage.toFixed(1)}%</strong
+              ><span class="text-[11px] body-muted"
+                >{item.metric.count} / {report.totalJobs} 个样本</span
+              >
+            </article>
+          {/each}
+        </div>
+        <div class="mt-5 rounded-xl border px-4 py-3" style="border-color: var(--line);">
+          <ul class="space-y-2">
+            {#each report.sampleQuality.limitations as limitation}<li
+                class="flex gap-2 text-xs leading-5 body-muted"
+              >
+                <AlertCircle size={14} class="mt-0.5 shrink-0 text-warning" /><span
+                  >{limitation}</span
+                >
+              </li>{/each}
+          </ul>
+        </div>
+      </section>
+
+      <section class="panel mt-5 p-6" aria-labelledby="batch-comparison-title">
+        <div class="mb-5">
+          <p class="eyebrow">Comparable batches</p>
+          <h3 id="batch-comparison-title" class="section-title mt-1">最近两次同条件样本对比</h3>
+          <p class="mt-1 text-xs leading-5 body-muted">
+            只比较跨不同日期、搜索范围完全一致的成功抓取批次；不会为生成报告额外访问 BOSS。
+          </p>
+        </div>
+        {#if report.batchComparison.status === 'available' && report.batchComparison.current && report.batchComparison.previous}
+          <div
+            class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
+            style="border-color: var(--line);"
+          >
+            <span
+              ><strong>{generatedTime(report.batchComparison.previous.completedAt)}</strong> →
+              <strong>{generatedTime(report.batchComparison.current.completedAt)}</strong></span
+            >
+            <span class="body-muted"
+              >{report.batchComparison.current.searchSpec.city} · {report.batchComparison.current
+                .searchSpec.pages} 页 · 其余筛选条件一致</span
+            >
+          </div>
+          <div class="grid grid-cols-4 gap-3">
+            <article class="rounded-xl p-4 surface-soft">
+              <span class="text-xs body-muted">本次岗位数</span><strong
+                class="mt-2 block text-2xl tabular-nums"
+                >{report.batchComparison.current.totalJobs}</strong
+              ><span class="text-[11px] body-muted"
+                >前次 {report.batchComparison.previous.totalJobs} 个</span
+              >
+            </article>
+            <article class="rounded-xl p-4 surface-soft">
+              <span class="text-xs body-muted">岗位数量变化</span><strong
+                class="mt-2 block text-2xl tabular-nums"
+                >{signed(report.batchComparison.jobCountChangePercentage, '%')}</strong
+              ><span class="text-[11px] body-muted">仅限两个有限样本</span>
+            </article>
+            <article class="rounded-xl p-4 surface-soft">
+              <span class="text-xs body-muted">本次新出现</span><strong
+                class="mt-2 block text-2xl tabular-nums"
+                >{report.batchComparison.newlyObservedJobs}</strong
+              ><span class="text-[11px] body-muted">相对前次岗位 ID 集合</span>
+            </article>
+            <article class="rounded-xl p-4 surface-soft">
+              <span class="text-xs body-muted">本次有限结果未再次出现</span><strong
+                class="mt-2 block text-2xl tabular-nums"
+                >{report.batchComparison.notObservedJobs}</strong
+              ><span class="text-[11px] body-muted">不代表岗位已经下架</span>
+            </article>
+          </div>
+          <div class="mt-5 grid grid-cols-2 gap-5">
+            <article class="rounded-xl border p-4" style="border-color: var(--line);">
+              <span class="text-xs body-muted">薪资中点中位数变化</span><strong
+                class="mt-2 block text-xl tabular-nums"
+                >{signed(report.batchComparison.salaryMedianDeltaK, 'K')}</strong
+              >
+              <p class="mt-1 text-[11px] body-muted">
+                本次 {salary(report.batchComparison.current.medianSalaryK)} · 前次 {salary(
+                  report.batchComparison.previous.medianSalaryK
+                )}
+              </p>
+            </article>
+            <article class="rounded-xl border p-4" style="border-color: var(--line);">
+              <h4 class="mb-3 text-sm font-semibold">技能样本占比变化</h4>
+              {#if report.batchComparison.skillChanges.length > 0}<div class="space-y-2">
+                  {#each report.batchComparison.skillChanges as item}<a
+                      href={drilldownHref({ skills: [item.label] })}
+                      class="flex items-center justify-between gap-3 text-xs"
+                      ><span
+                        >{item.label}
+                        <span class="body-muted"
+                          >{item.currentCount}/{report.batchComparison.current.totalJobs}</span
+                        ></span
+                      ><span
+                        class:item-rise={item.deltaPercentagePoints > 0}
+                        class:item-fall={item.deltaPercentagePoints < 0}
+                        class="tabular-nums">{signed(item.deltaPercentagePoints, 'pp')}</span
+                      ></a
+                    >{/each}
+                </div>{:else}<p class="text-xs body-muted">
+                  两个批次没有足够的技能摘要可比较。
+                </p>{/if}
+            </article>
+          </div>
+        {:else}
+          <div
+            class="flex items-start gap-3 rounded-xl border border-dashed p-5"
+            style="border-color: var(--line);"
+          >
+            <CalendarRange size={18} class="mt-0.5 shrink-0 text-brand" />
+            <div>
+              <p class="text-sm font-semibold">当前不生成批次涨跌结论</p>
+              <p class="mt-1 text-xs leading-5 body-muted">
+                {batchUnavailableReason(report.batchComparison.reason)}
+              </p>
+            </div>
+          </div>
+        {/if}
+      </section>
+
+      <ReportChartsPanel>
+        <section class="mt-7">
+          <div class="mb-3">
+            <p class="eyebrow">Skill demand</p>
+            <h3 class="section-title mt-1">技能需求与共现组合</h3>
+          </div>
+          <div class="grid grid-cols-2 gap-5">
+            <article class="panel p-6">
+              <h4 class="mb-5 text-sm font-semibold">岗位需要哪些技能</h4>
+              <ReportBars rows={report.topSkills} limit={14} hrefForRow={skillHref} />
+            </article>
+            <article class="panel p-6">
+              <h4 class="mb-5 text-sm font-semibold">技能共现组合</h4>
+              <ReportBars rows={report.skillPairs} limit={10} hrefForRow={skillPairHref} />
+            </article>
+          </div>
+        </section>
+
+        <section class="mt-7">
+          <div class="mb-3">
+            <p class="eyebrow">Candidate requirements</p>
+            <h3 class="section-title mt-1">薪资与候选人门槛</h3>
+          </div>
+          <div class="grid grid-cols-3 gap-5">
+            <article class="panel p-6">
+              <h4 class="mb-5 text-sm font-semibold">薪资区间分布</h4>
+              <ReportBars rows={report.salary.bands} hrefForRow={salaryBandHref} />
+              <div
+                class="mt-5 grid grid-cols-3 gap-2 border-t pt-4 text-center"
+                style="border-color: var(--line);"
+              >
+                <div>
+                  <strong class="block text-sm">{salary(report.salary.medianLowK)}</strong><span
+                    class="text-[11px] body-muted">下限中位数</span
+                  >
+                </div>
+                <div>
+                  <strong class="block text-sm">{salary(report.salary.medianHighK)}</strong><span
+                    class="text-[11px] body-muted">上限中位数</span
+                  >
+                </div>
+                <div>
+                  <strong class="block text-sm">{report.salary.extraMonthsCount}</strong><span
+                    class="text-[11px] body-muted">13 薪及以上</span
+                  >
+                </div>
+              </div>
+            </article>
+            <article class="panel p-6">
+              <h4 class="mb-5 text-sm font-semibold">经验要求</h4>
+              <ReportBars rows={report.experience} hrefForRow={experienceHref} />
+            </article>
+            <article class="panel p-6">
+              <h4 class="mb-5 text-sm font-semibold">学历要求</h4>
+              <ReportBars rows={report.degree} />
+            </article>
+          </div>
+          {#if report.salaryByExperience.length > 0}<article class="panel mt-5 p-6">
+              <h4 class="mb-5 text-sm font-semibold">不同经验要求的薪资中位数</h4>
+              <div class="grid grid-cols-5 gap-3">
+                {#each report.salaryByExperience.slice(0, 5) as item}<a
+                    href={drilldownHref({ experience: item.label })}
+                    class="rounded-xl p-4 surface-soft transition hover:ring-2 hover:ring-[var(--brand)]"
+                    ><span class="text-xs body-muted">{item.label}</span><strong
+                      class="mt-2 block text-xl tabular-nums">{item.medianK.toFixed(1)}K</strong
+                    ><span class="text-[11px] body-muted">{item.count} 个薪资样本</span></a
+                  >{/each}
+              </div>
+            </article>{/if}
+        </section>
+
+        <section class="mt-7">
+          <div class="mb-3">
+            <p class="eyebrow">Market structure</p>
+            <h3 class="section-title mt-1">市场结构</h3>
+          </div>
+          <div class="grid grid-cols-2 gap-5">
+            <article class="panel p-6">
+              <h4 class="mb-5 text-sm font-semibold">岗位方向</h4>
+              <ReportBars rows={report.roles} />
+            </article>
+            <article class="panel p-6">
+              <h4 class="mb-5 flex items-center gap-2 text-sm font-semibold">
+                <MapPinned size={15} class="text-brand" />城市分布
+              </h4>
+              <ReportBars rows={report.cities} hrefForRow={cityHref} />
+            </article>
+            <article class="panel p-6">
+              <h4 class="mb-5 text-sm font-semibold">行业分布</h4>
+              <ReportBars rows={report.industries} />
+            </article>
+            <article class="panel p-6">
+              <h4 class="mb-5 text-sm font-semibold">公司规模</h4>
+              <ReportBars rows={report.companyScales} />
+            </article>
+            <article class="panel col-span-2 p-6">
+              <h4 class="mb-5 text-sm font-semibold">常见福利</h4>
+              <div class="max-w-4xl"><ReportBars rows={report.welfare} limit={12} /></div>
+            </article>
+          </div>
+        </section>
+      </ReportChartsPanel>
+
+      <ReportCompetitivenessPanel>
+        <div
+          class="flex flex-wrap items-start justify-between gap-4 border-b p-6"
+          style="border-color: var(--line);"
+        >
+          <div class="flex gap-3">
+            <span
+              class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand"
+              ><TrendingUp size={20} /></span
+            >
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 id="competitiveness-title" class="section-title">市场需求 × 我的简历</h3>
+                {#if competitivenessState}<span
+                    class:stale-badge={competitivenessState.status === 'stale'}
+                    class:fresh-badge={competitivenessState.status === 'fresh'}
+                    class="status-badge"
+                    >{competitivenessState.effectiveSource === 'ai'
+                      ? 'AI 语义复核'
+                      : competitivenessState.status === 'stale'
+                        ? 'AI 结果已过期'
+                        : '本地精确匹配'}</span
+                  >{/if}
+              </div>
+              <p class="mt-1 text-sm leading-6 body-muted">
+                用高频技能对照主简历正文和已确认事实；本地结果始终可用，AI 仅在主动点击后调用。
+              </p>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            {#if competitivenessState?.hasResume && marketContextEligible}<a
+                class="btn"
+                href={resumeMarketHref()}>基于当前样本优化主简历</a
+              >{:else if competitivenessState?.hasResume}<span
+                class="self-center text-xs body-muted">主简历优化最多选择 8 个关键词</span
+              >{/if}
+            {#if competitivenessState?.hasResume && competitivenessState.hasProvider && competitivenessState.reason !== 'no_jobs'}<button
+                class="btn-primary shrink-0"
+                on:click={generateReportCompetitiveness}
+                disabled={competitivenessGenerating}
+                ><Sparkles
+                  size={15}
+                  class={competitivenessGenerating ? 'animate-pulse' : ''}
+                />{competitivenessGenerating
+                  ? '正在分析'
+                  : competitivenessState.status === 'fresh'
+                    ? '重新运行 AI'
+                    : 'AI 语义分析'}</button
+              >{/if}
+          </div>
+        </div>
+        {#if competitivenessLoading && !competitivenessState}
+          <div class="grid grid-cols-2 gap-3 p-6">
+            {#each [1, 2, 3, 4] as _}<div class="skeleton h-28 rounded-xl"></div>{/each}
+          </div>
+        {:else if !competitivenessState}
+          <div class="p-6">
+            <div class="rounded-xl border p-4 text-sm" style="border-color: var(--line);">
+              <p class="font-semibold">暂时无法读取竞争力分析</p>
+              <p class="mt-1 text-xs body-muted">{competitivenessError || '请稍后重试。'}</p>
+              <button class="btn mt-3" on:click={loadReportCompetitiveness}>重试</button>
+            </div>
+          </div>
+        {:else if !competitivenessState.hasResume}
+          <div class="flex flex-wrap items-center justify-between gap-4 p-6">
+            <div>
+              <p class="text-sm font-semibold">先建立可信主简历</p>
+              <p class="mt-1 text-xs leading-5 body-muted">
+                导入或创建主简历后，才能判断已覆盖、可强化和真实缺口。
+              </p>
+            </div>
+            <a href="/resume" class="btn-primary">前往简历</a>
+          </div>
+        {:else}
+          <div class="p-6">
+            {#if !competitivenessState.hasProvider}<div
+                class="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4"
+                style="border-color: var(--line); background: var(--panel-soft);"
+              >
+                <div>
+                  <p class="text-sm font-semibold">当前展示本地精确匹配</p>
+                  <p class="mt-1 text-xs body-muted">
+                    配置并验证模型后，可以主动运行一次语义复核。
+                  </p>
+                </div>
+                <a href="/settings" class="btn">配置语义分析模型</a>
+              </div>{/if}
+            {#if competitivenessState.status === 'stale'}<div
+                class="mb-5 flex items-start gap-3 rounded-xl border px-4 py-3"
+                style="border-color: color-mix(in srgb, #b7791f 35%, var(--line)); background: color-mix(in srgb, #f6ad55 9%, var(--panel));"
+              >
+                <Clock3 size={17} class="mt-0.5 shrink-0 text-warning" />
+                <div>
+                  <p class="text-sm font-semibold">岗位、简历或模型配置已变化</p>
+                  <p class="mt-1 text-xs body-muted">
+                    旧 AI 结果未用于当前矩阵，下面已自动回退为最新本地结果。
+                  </p>
+                </div>
+              </div>{/if}
+            {#if competitiveness?.items.length}
+              <div class="mb-4 grid grid-cols-4 gap-3">
+                {#each ['covered', 'strengthenable', 'gap', 'unknown'] as status}<div
+                    class="rounded-xl p-3 text-center surface-soft"
+                  >
+                    <strong class="block text-lg"
+                      >{competitiveness.items.filter((item) => item.status === status)
+                        .length}</strong
+                    ><span class="text-[11px] body-muted">{competitivenessStatusLabel(status)}</span
+                    >
+                  </div>{/each}
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                {#each competitiveness.items as item}<article
+                    class="rounded-xl border p-4"
+                    style="border-color: var(--line);"
+                  >
+                    <div class="flex items-start justify-between gap-3">
+                      <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <h4 class="text-sm font-semibold">{item.label}</h4>
+                          <span
+                            class:item-covered={item.status === 'covered'}
+                            class:item-strengthenable={item.status === 'strengthenable'}
+                            class:item-gap={item.status === 'gap'}
+                            class="status-badge">{competitivenessStatusLabel(item.status)}</span
+                          >
+                        </div>
+                        <p class="mt-1 text-[11px] body-muted">
+                          {item.jobCount} 个岗位 · {item.percentage.toFixed(1)}%
+                        </p>
+                      </div>
+                      <a
+                        href={drilldownHref({ skills: [item.label] })}
+                        class="text-xs font-semibold text-brand">查看岗位</a
+                      >
+                    </div>
+                    <p class="mt-3 text-xs leading-5 body-muted">{item.rationale}</p>
+                    {#if marketContextEligible && item.status === 'strengthenable'}<a
+                        href={resumeMarketHref(item.label)}
+                        class="mt-3 inline-flex text-xs font-semibold text-brand">生成表达优化</a
+                      >{:else if marketContextEligible && item.status === 'gap'}<a
+                        href={resumeMarketHref(item.label)}
+                        class="mt-3 inline-flex text-xs font-semibold text-brand">核对相关经历</a
+                      >{/if}
+                  </article>{/each}
+              </div>
+            {:else}<p class="text-sm body-muted">当前岗位缺少可用于竞争力分析的结构化技能。</p>{/if}
+            {#if competitivenessError}<div
+                class="mt-5 flex items-start gap-3 rounded-xl border px-4 py-3"
+                role="alert"
+                style="border-color: color-mix(in srgb, #c53030 30%, var(--line)); background: color-mix(in srgb, #c53030 6%, var(--panel));"
+              >
+                <AlertCircle size={17} class="mt-0.5 shrink-0 text-danger" />
+                <div>
+                  <p class="text-sm font-semibold">AI 竞争力分析失败</p>
+                  <p class="mt-1 text-xs body-muted">
+                    {competitivenessError} 当前本地结果未受影响。
+                  </p>
+                </div>
+              </div>{/if}
+          </div>
+        {/if}
+      </ReportCompetitivenessPanel>
+
+      <footer
+        class="mt-6 flex items-center justify-between border-t pt-5 text-xs body-muted"
+        style="border-color: var(--line);"
+      >
+        <span>统计频率按“至少一个字段提及该项”的岗位计数，单个岗位不会重复加权。</span><span
+          >全部统计在本机完成</span
+        >
+      </footer>
+    {/if}
+
     <ReportInterviewPanel>
       <div
         class="flex flex-wrap items-start justify-between gap-4 border-b p-6"
@@ -729,539 +1270,6 @@
         </div>
       {/if}
     </ReportInterviewPanel>
-
-    {#if loading}
-      <div class="space-y-5">
-        <div class="skeleton h-40 rounded-2xl"></div>
-        <div class="grid grid-cols-4 gap-4">
-          {#each [1, 2, 3, 4] as _}<div class="skeleton h-28 rounded-2xl"></div>{/each}
-        </div>
-        <div class="grid grid-cols-2 gap-5">
-          <div class="skeleton h-80 rounded-2xl"></div>
-          <div class="skeleton h-80 rounded-2xl"></div>
-        </div>
-      </div>
-    {:else if error}
-      <section class="panel grid min-h-72 place-items-center p-8 text-center">
-        <div>
-          <Database size={28} class="mx-auto mb-3 text-brand" />
-          <h3 class="section-title">本地报告生成失败</h3>
-          <p class="mt-2 text-sm body-muted">{error}</p>
-          <button class="btn mt-5" on:click={loadReport}>重试</button>
-        </div>
-      </section>
-    {:else if !report || report.totalJobs === 0}
-      <section class="panel grid min-h-[420px] place-items-center p-8 text-center">
-        <div class="max-w-md">
-          <span
-            class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl"
-            style="background: var(--brand-soft); color: var(--brand);"
-            ><BarChart3 size={25} /></span
-          >
-          <h3 class="text-lg font-semibold">所选关键词暂无岗位数据</h3>
-          <p class="mt-2 text-sm leading-6 body-muted">
-            可以调整上方关键词，或完成新一轮岗位抓取。
-          </p>
-          <a href="/jobs" class="btn-primary mt-5">前往岗位库</a>
-        </div>
-      </section>
-    {:else}
-      <section
-        class="relative overflow-hidden rounded-[24px] border p-7 shadow-panel"
-        style="border-color: var(--line); background: linear-gradient(120deg, var(--panel), var(--brand-faint));"
-      >
-        <div class="dot-grid pointer-events-none absolute inset-y-0 right-0 w-1/3 opacity-40"></div>
-        <div class="relative flex items-end justify-between gap-8">
-          <div>
-            <div
-              class="mb-3 inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-xs font-semibold"
-              style="background: var(--brand-soft); color: var(--brand);"
-            >
-              <CheckCircle2 size={13} />本次岗位样本观察
-            </div>
-            <h3 class="text-[24px] font-semibold tracking-[-0.03em]">
-              从当前 {report.totalJobs} 个本地去重样本看反复出现的要求
-            </h3>
-            <p class="mt-2 text-sm body-muted">
-              关键词 {selectedKeywordLabels.join('、')} · 数据范围 {report.dataFrom ?? '未知'} 至 {report.dataTo ??
-                '未知'} · {generatedTime(report.generatedAt)} 生成
-            </p>
-          </div>
-          <div class="flex items-center gap-2 text-xs body-muted">
-            <CalendarRange size={15} />Asia/Shanghai
-          </div>
-        </div>
-      </section>
-
-      <section class="mt-5 grid grid-cols-4 gap-4">
-        <article class="panel-flat p-5">
-          <div class="mb-4 flex items-center justify-between">
-            <span class="text-xs font-semibold body-muted">本地去重岗位样本</span><Database
-              size={17}
-              class="text-brand"
-            />
-          </div>
-          <strong class="text-[27px] font-semibold tabular-nums">{report.totalJobs}</strong>
-          <p class="mt-1 text-xs body-muted">按岗位 ID 去重</p>
-        </article>
-        <article class="panel-flat p-5">
-          <div class="mb-4 flex items-center justify-between">
-            <span class="text-xs font-semibold body-muted">招聘公司</span><Building2
-              size={17}
-              class="text-brand"
-            />
-          </div>
-          <strong class="text-[27px] font-semibold tabular-nums">{report.totalCompanies}</strong>
-          <p class="mt-1 text-xs body-muted">覆盖 {report.totalCities} 个城市</p>
-        </article>
-        <article class="panel-flat p-5">
-          <div class="mb-4 flex items-center justify-between">
-            <span class="text-xs font-semibold body-muted">月薪中点中位数</span><WalletCards
-              size={17}
-              class="text-brand"
-            />
-          </div>
-          <strong class="text-[27px] font-semibold tabular-nums"
-            >{salary(report.salary.medianMidK)}</strong
-          >
-          <p class="mt-1 text-xs body-muted">{report.salary.sampleCount} 个可解析样本</p>
-        </article>
-        <article class="panel-flat p-5">
-          <div class="mb-4 flex items-center justify-between">
-            <span class="text-xs font-semibold body-muted">岗位详情覆盖</span><FileCheck2
-              size={17}
-              class="text-brand"
-            />
-          </div>
-          <strong class="text-[27px] font-semibold tabular-nums"
-            >{report.detailCoverage.toFixed(1)}%</strong
-          >
-          <p class="mt-1 text-xs body-muted">{report.detailJobs} 个岗位含 JD</p>
-        </article>
-      </section>
-
-      <section class="panel mt-5 p-6" aria-labelledby="sample-quality-title">
-        <div class="mb-5">
-          <p class="eyebrow">Sample quality</p>
-          <h3 id="sample-quality-title" class="section-title mt-1">样本质量与限制</h3>
-          <p class="mt-1 text-xs leading-5 body-muted">
-            覆盖率只描述当前本地样本中有多少岗位具备对应字段，不会通过再次访问 BOSS 补齐。
-          </p>
-        </div>
-        <div class="grid grid-cols-5 gap-3">
-          {#each [{ label: '岗位详情', metric: report.sampleQuality.detail }, { label: '薪资', metric: report.sampleQuality.salary }, { label: '技能', metric: report.sampleQuality.skill }, { label: '经验', metric: report.sampleQuality.experience }, { label: '学历', metric: report.sampleQuality.degree }] as item}
-            <article class="rounded-xl p-4 surface-soft">
-              <span class="text-xs body-muted">{item.label}</span><strong
-                class="mt-2 block text-xl tabular-nums">{item.metric.coverage.toFixed(1)}%</strong
-              ><span class="text-[11px] body-muted"
-                >{item.metric.count} / {report.totalJobs} 个样本</span
-              >
-            </article>
-          {/each}
-        </div>
-        <div class="mt-5 rounded-xl border px-4 py-3" style="border-color: var(--line);">
-          <ul class="space-y-2">
-            {#each report.sampleQuality.limitations as limitation}<li
-                class="flex gap-2 text-xs leading-5 body-muted"
-              >
-                <AlertCircle size={14} class="mt-0.5 shrink-0 text-warning" /><span
-                  >{limitation}</span
-                >
-              </li>{/each}
-          </ul>
-        </div>
-      </section>
-
-      <section class="panel mt-5 p-6" aria-labelledby="batch-comparison-title">
-        <div class="mb-5">
-          <p class="eyebrow">Comparable batches</p>
-          <h3 id="batch-comparison-title" class="section-title mt-1">最近两次同条件样本对比</h3>
-          <p class="mt-1 text-xs leading-5 body-muted">
-            只比较跨不同日期、搜索范围完全一致的成功抓取批次；不会为生成报告额外访问 BOSS。
-          </p>
-        </div>
-        {#if report.batchComparison.status === 'available' && report.batchComparison.current && report.batchComparison.previous}
-          <div
-            class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
-            style="border-color: var(--line);"
-          >
-            <span
-              ><strong>{generatedTime(report.batchComparison.previous.completedAt)}</strong> →
-              <strong>{generatedTime(report.batchComparison.current.completedAt)}</strong></span
-            >
-            <span class="body-muted"
-              >{report.batchComparison.current.searchSpec.city} · {report.batchComparison.current
-                .searchSpec.pages} 页 · 其余筛选条件一致</span
-            >
-          </div>
-          <div class="grid grid-cols-4 gap-3">
-            <article class="rounded-xl p-4 surface-soft">
-              <span class="text-xs body-muted">本次岗位数</span><strong
-                class="mt-2 block text-2xl tabular-nums"
-                >{report.batchComparison.current.totalJobs}</strong
-              ><span class="text-[11px] body-muted"
-                >前次 {report.batchComparison.previous.totalJobs} 个</span
-              >
-            </article>
-            <article class="rounded-xl p-4 surface-soft">
-              <span class="text-xs body-muted">岗位数量变化</span><strong
-                class="mt-2 block text-2xl tabular-nums"
-                >{signed(report.batchComparison.jobCountChangePercentage, '%')}</strong
-              ><span class="text-[11px] body-muted">仅限两个有限样本</span>
-            </article>
-            <article class="rounded-xl p-4 surface-soft">
-              <span class="text-xs body-muted">本次新出现</span><strong
-                class="mt-2 block text-2xl tabular-nums"
-                >{report.batchComparison.newlyObservedJobs}</strong
-              ><span class="text-[11px] body-muted">相对前次岗位 ID 集合</span>
-            </article>
-            <article class="rounded-xl p-4 surface-soft">
-              <span class="text-xs body-muted">本次有限结果未再次出现</span><strong
-                class="mt-2 block text-2xl tabular-nums"
-                >{report.batchComparison.notObservedJobs}</strong
-              ><span class="text-[11px] body-muted">不代表岗位已经下架</span>
-            </article>
-          </div>
-          <div class="mt-5 grid grid-cols-2 gap-5">
-            <article class="rounded-xl border p-4" style="border-color: var(--line);">
-              <span class="text-xs body-muted">薪资中点中位数变化</span><strong
-                class="mt-2 block text-xl tabular-nums"
-                >{signed(report.batchComparison.salaryMedianDeltaK, 'K')}</strong
-              >
-              <p class="mt-1 text-[11px] body-muted">
-                本次 {salary(report.batchComparison.current.medianSalaryK)} · 前次 {salary(
-                  report.batchComparison.previous.medianSalaryK
-                )}
-              </p>
-            </article>
-            <article class="rounded-xl border p-4" style="border-color: var(--line);">
-              <h4 class="mb-3 text-sm font-semibold">技能样本占比变化</h4>
-              {#if report.batchComparison.skillChanges.length > 0}<div class="space-y-2">
-                  {#each report.batchComparison.skillChanges as item}<a
-                      href={drilldownHref({ skills: [item.label] })}
-                      class="flex items-center justify-between gap-3 text-xs"
-                      ><span
-                        >{item.label}
-                        <span class="body-muted"
-                          >{item.currentCount}/{report.batchComparison.current.totalJobs}</span
-                        ></span
-                      ><span
-                        class:item-rise={item.deltaPercentagePoints > 0}
-                        class:item-fall={item.deltaPercentagePoints < 0}
-                        class="tabular-nums">{signed(item.deltaPercentagePoints, 'pp')}</span
-                      ></a
-                    >{/each}
-                </div>{:else}<p class="text-xs body-muted">
-                  两个批次没有足够的技能摘要可比较。
-                </p>{/if}
-            </article>
-          </div>
-        {:else}
-          <div
-            class="flex items-start gap-3 rounded-xl border border-dashed p-5"
-            style="border-color: var(--line);"
-          >
-            <CalendarRange size={18} class="mt-0.5 shrink-0 text-brand" />
-            <div>
-              <p class="text-sm font-semibold">当前不生成批次涨跌结论</p>
-              <p class="mt-1 text-xs leading-5 body-muted">
-                {batchUnavailableReason(report.batchComparison.reason)}
-              </p>
-            </div>
-          </div>
-        {/if}
-      </section>
-
-      <ReportCompetitivenessPanel>
-        <div
-          class="flex flex-wrap items-start justify-between gap-4 border-b p-6"
-          style="border-color: var(--line);"
-        >
-          <div class="flex gap-3">
-            <span
-              class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand"
-              ><TrendingUp size={20} /></span
-            >
-            <div>
-              <div class="flex flex-wrap items-center gap-2">
-                <h3 id="competitiveness-title" class="section-title">市场需求 × 我的简历</h3>
-                {#if competitivenessState}<span
-                    class:stale-badge={competitivenessState.status === 'stale'}
-                    class:fresh-badge={competitivenessState.status === 'fresh'}
-                    class="status-badge"
-                    >{competitivenessState.effectiveSource === 'ai'
-                      ? 'AI 语义复核'
-                      : competitivenessState.status === 'stale'
-                        ? 'AI 结果已过期'
-                        : '本地精确匹配'}</span
-                  >{/if}
-              </div>
-              <p class="mt-1 text-sm leading-6 body-muted">
-                用高频技能对照主简历正文和已确认事实；本地结果始终可用，AI 仅在主动点击后调用。
-              </p>
-            </div>
-          </div>
-          <div class="flex flex-wrap gap-2">
-            {#if competitivenessState?.hasResume && marketContextEligible}<a
-                class="btn"
-                href={resumeMarketHref()}>基于当前样本优化主简历</a
-              >{:else if competitivenessState?.hasResume}<span
-                class="self-center text-xs body-muted">主简历优化最多选择 8 个关键词</span
-              >{/if}
-            {#if competitivenessState?.hasResume && competitivenessState.hasProvider && competitivenessState.reason !== 'no_jobs'}<button
-                class="btn-primary shrink-0"
-                on:click={generateReportCompetitiveness}
-                disabled={competitivenessGenerating}
-                ><Sparkles
-                  size={15}
-                  class={competitivenessGenerating ? 'animate-pulse' : ''}
-                />{competitivenessGenerating
-                  ? '正在分析'
-                  : competitivenessState.status === 'fresh'
-                    ? '重新运行 AI'
-                    : 'AI 语义分析'}</button
-              >{/if}
-          </div>
-        </div>
-        {#if competitivenessLoading && !competitivenessState}
-          <div class="grid grid-cols-2 gap-3 p-6">
-            {#each [1, 2, 3, 4] as _}<div class="skeleton h-28 rounded-xl"></div>{/each}
-          </div>
-        {:else if !competitivenessState}
-          <div class="p-6">
-            <div class="rounded-xl border p-4 text-sm" style="border-color: var(--line);">
-              <p class="font-semibold">暂时无法读取竞争力分析</p>
-              <p class="mt-1 text-xs body-muted">{competitivenessError || '请稍后重试。'}</p>
-              <button class="btn mt-3" on:click={loadReportCompetitiveness}>重试</button>
-            </div>
-          </div>
-        {:else if !competitivenessState.hasResume}
-          <div class="flex flex-wrap items-center justify-between gap-4 p-6">
-            <div>
-              <p class="text-sm font-semibold">先建立可信主简历</p>
-              <p class="mt-1 text-xs leading-5 body-muted">
-                导入或创建主简历后，才能判断已覆盖、可强化和真实缺口。
-              </p>
-            </div>
-            <a href="/resume" class="btn-primary">前往简历</a>
-          </div>
-        {:else}
-          <div class="p-6">
-            {#if !competitivenessState.hasProvider}<div
-                class="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4"
-                style="border-color: var(--line); background: var(--panel-soft);"
-              >
-                <div>
-                  <p class="text-sm font-semibold">当前展示本地精确匹配</p>
-                  <p class="mt-1 text-xs body-muted">
-                    配置并验证模型后，可以主动运行一次语义复核。
-                  </p>
-                </div>
-                <a href="/settings" class="btn">配置语义分析模型</a>
-              </div>{/if}
-            {#if competitivenessState.status === 'stale'}<div
-                class="mb-5 flex items-start gap-3 rounded-xl border px-4 py-3"
-                style="border-color: color-mix(in srgb, #b7791f 35%, var(--line)); background: color-mix(in srgb, #f6ad55 9%, var(--panel));"
-              >
-                <Clock3 size={17} class="mt-0.5 shrink-0 text-warning" />
-                <div>
-                  <p class="text-sm font-semibold">岗位、简历或模型配置已变化</p>
-                  <p class="mt-1 text-xs body-muted">
-                    旧 AI 结果未用于当前矩阵，下面已自动回退为最新本地结果。
-                  </p>
-                </div>
-              </div>{/if}
-            {#if competitiveness?.items.length}
-              <div class="mb-4 grid grid-cols-4 gap-3">
-                {#each ['covered', 'strengthenable', 'gap', 'unknown'] as status}<div
-                    class="rounded-xl p-3 text-center surface-soft"
-                  >
-                    <strong class="block text-lg"
-                      >{competitiveness.items.filter((item) => item.status === status)
-                        .length}</strong
-                    ><span class="text-[11px] body-muted">{competitivenessStatusLabel(status)}</span
-                    >
-                  </div>{/each}
-              </div>
-              <div class="grid grid-cols-2 gap-3">
-                {#each competitiveness.items as item}<article
-                    class="rounded-xl border p-4"
-                    style="border-color: var(--line);"
-                  >
-                    <div class="flex items-start justify-between gap-3">
-                      <div>
-                        <div class="flex flex-wrap items-center gap-2">
-                          <h4 class="text-sm font-semibold">{item.label}</h4>
-                          <span
-                            class:item-covered={item.status === 'covered'}
-                            class:item-strengthenable={item.status === 'strengthenable'}
-                            class:item-gap={item.status === 'gap'}
-                            class="status-badge">{competitivenessStatusLabel(item.status)}</span
-                          >
-                        </div>
-                        <p class="mt-1 text-[11px] body-muted">
-                          {item.jobCount} 个岗位 · {item.percentage.toFixed(1)}%
-                        </p>
-                      </div>
-                      <a
-                        href={drilldownHref({ skills: [item.label] })}
-                        class="text-xs font-semibold text-brand">查看岗位</a
-                      >
-                    </div>
-                    <p class="mt-3 text-xs leading-5 body-muted">{item.rationale}</p>
-                    {#if marketContextEligible && item.status === 'strengthenable'}<a
-                        href={resumeMarketHref(item.label)}
-                        class="mt-3 inline-flex text-xs font-semibold text-brand">生成表达优化</a
-                      >{:else if marketContextEligible && item.status === 'gap'}<a
-                        href={resumeMarketHref(item.label)}
-                        class="mt-3 inline-flex text-xs font-semibold text-brand">核对相关经历</a
-                      >{/if}
-                  </article>{/each}
-              </div>
-            {:else}<p class="text-sm body-muted">当前岗位缺少可用于竞争力分析的结构化技能。</p>{/if}
-            {#if competitivenessError}<div
-                class="mt-5 flex items-start gap-3 rounded-xl border px-4 py-3"
-                role="alert"
-                style="border-color: color-mix(in srgb, #c53030 30%, var(--line)); background: color-mix(in srgb, #c53030 6%, var(--panel));"
-              >
-                <AlertCircle size={17} class="mt-0.5 shrink-0 text-danger" />
-                <div>
-                  <p class="text-sm font-semibold">AI 竞争力分析失败</p>
-                  <p class="mt-1 text-xs body-muted">
-                    {competitivenessError} 当前本地结果未受影响。
-                  </p>
-                </div>
-              </div>{/if}
-          </div>
-        {/if}
-      </ReportCompetitivenessPanel>
-
-      <section class="mt-5 panel p-6">
-        <div class="mb-4 flex items-center gap-2">
-          <Sparkles size={17} class="text-brand" />
-          <h3 class="section-title">先看本地结论</h3>
-        </div>
-        <div class="grid grid-cols-2 gap-x-8 gap-y-3">
-          {#each report.insights as insight}<div class="flex gap-3 text-sm leading-6">
-              <span class="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style="background: var(--brand);"
-              ></span>
-              <p>{insight}</p>
-            </div>{/each}
-        </div>
-      </section>
-
-      <ReportChartsPanel>
-        <section class="mt-7">
-          <div class="mb-3">
-            <p class="eyebrow">Skill demand</p>
-            <h3 class="section-title mt-1">技能需求与共现组合</h3>
-          </div>
-          <div class="grid grid-cols-2 gap-5">
-            <article class="panel p-6">
-              <h4 class="mb-5 text-sm font-semibold">岗位需要哪些技能</h4>
-              <ReportBars rows={report.topSkills} limit={14} hrefForRow={skillHref} />
-            </article>
-            <article class="panel p-6">
-              <h4 class="mb-5 text-sm font-semibold">技能共现组合</h4>
-              <ReportBars rows={report.skillPairs} limit={10} hrefForRow={skillPairHref} />
-            </article>
-          </div>
-        </section>
-
-        <section class="mt-7">
-          <div class="mb-3">
-            <p class="eyebrow">Candidate requirements</p>
-            <h3 class="section-title mt-1">薪资与候选人门槛</h3>
-          </div>
-          <div class="grid grid-cols-3 gap-5">
-            <article class="panel p-6">
-              <h4 class="mb-5 text-sm font-semibold">薪资区间分布</h4>
-              <ReportBars rows={report.salary.bands} hrefForRow={salaryBandHref} />
-              <div
-                class="mt-5 grid grid-cols-3 gap-2 border-t pt-4 text-center"
-                style="border-color: var(--line);"
-              >
-                <div>
-                  <strong class="block text-sm">{salary(report.salary.medianLowK)}</strong><span
-                    class="text-[11px] body-muted">下限中位数</span
-                  >
-                </div>
-                <div>
-                  <strong class="block text-sm">{salary(report.salary.medianHighK)}</strong><span
-                    class="text-[11px] body-muted">上限中位数</span
-                  >
-                </div>
-                <div>
-                  <strong class="block text-sm">{report.salary.extraMonthsCount}</strong><span
-                    class="text-[11px] body-muted">13 薪及以上</span
-                  >
-                </div>
-              </div>
-            </article>
-            <article class="panel p-6">
-              <h4 class="mb-5 text-sm font-semibold">经验要求</h4>
-              <ReportBars rows={report.experience} hrefForRow={experienceHref} />
-            </article>
-            <article class="panel p-6">
-              <h4 class="mb-5 text-sm font-semibold">学历要求</h4>
-              <ReportBars rows={report.degree} />
-            </article>
-          </div>
-          {#if report.salaryByExperience.length > 0}<article class="panel mt-5 p-6">
-              <h4 class="mb-5 text-sm font-semibold">不同经验要求的薪资中位数</h4>
-              <div class="grid grid-cols-5 gap-3">
-                {#each report.salaryByExperience.slice(0, 5) as item}<a
-                    href={drilldownHref({ experience: item.label })}
-                    class="rounded-xl p-4 surface-soft transition hover:ring-2 hover:ring-[var(--brand)]"
-                    ><span class="text-xs body-muted">{item.label}</span><strong
-                      class="mt-2 block text-xl tabular-nums">{item.medianK.toFixed(1)}K</strong
-                    ><span class="text-[11px] body-muted">{item.count} 个薪资样本</span></a
-                  >{/each}
-              </div>
-            </article>{/if}
-        </section>
-
-        <section class="mt-7">
-          <div class="mb-3">
-            <p class="eyebrow">Market structure</p>
-            <h3 class="section-title mt-1">市场结构</h3>
-          </div>
-          <div class="grid grid-cols-2 gap-5">
-            <article class="panel p-6">
-              <h4 class="mb-5 text-sm font-semibold">岗位方向</h4>
-              <ReportBars rows={report.roles} />
-            </article>
-            <article class="panel p-6">
-              <h4 class="mb-5 flex items-center gap-2 text-sm font-semibold">
-                <MapPinned size={15} class="text-brand" />城市分布
-              </h4>
-              <ReportBars rows={report.cities} hrefForRow={cityHref} />
-            </article>
-            <article class="panel p-6">
-              <h4 class="mb-5 text-sm font-semibold">行业分布</h4>
-              <ReportBars rows={report.industries} />
-            </article>
-            <article class="panel p-6">
-              <h4 class="mb-5 text-sm font-semibold">公司规模</h4>
-              <ReportBars rows={report.companyScales} />
-            </article>
-            <article class="panel col-span-2 p-6">
-              <h4 class="mb-5 text-sm font-semibold">常见福利</h4>
-              <div class="max-w-4xl"><ReportBars rows={report.welfare} limit={12} /></div>
-            </article>
-          </div>
-        </section>
-      </ReportChartsPanel>
-
-      <footer
-        class="mt-6 flex items-center justify-between border-t pt-5 text-xs body-muted"
-        style="border-color: var(--line);"
-      >
-        <span>统计频率按“至少一个字段提及该项”的岗位计数，单个岗位不会重复加权。</span><span
-          >全部统计在本机完成</span
-        >
-      </footer>
-    {/if}
   {/if}
 </div>
 

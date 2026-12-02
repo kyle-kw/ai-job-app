@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveItem, removeAt } from '$lib/list-order';
+import { moveItem, removeAt } from '#lib/list-order';
 
 describe('list ordering', () => {
   it('moves and removes items without mutating the source', () => {

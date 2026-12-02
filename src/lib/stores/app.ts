@@ -1,5 +1,5 @@
 import { derived, writable } from 'svelte/store';
-import { backend } from '$lib/services/backend';
+import { backend } from '#lib/services/backend';
 import type {
   AppSettings,
   BootstrapSnapshot,
@@ -7,7 +7,7 @@ import type {
   JobPreferences,
   SearchSpec,
   TaskEvent
-} from '$lib/types';
+} from '#lib/types';
 
 const empty: BootstrapSnapshot = {
   readiness: { ai: false, resume: false, boss: false },

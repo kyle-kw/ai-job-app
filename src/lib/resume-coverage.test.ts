@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mockJobs, mockResume } from '$lib/mock-data';
-import { buildLocalResumeCoverage, coverageRequirements } from '$lib/resume-coverage';
+import { mockJobs, mockResume } from '#lib/mock-data';
+import { buildLocalResumeCoverage, coverageRequirements } from '#lib/resume-coverage';
 
 describe('local resume coverage', () => {
   it('separates resume evidence, confirmed facts, real skill gaps and semantic unknowns', () => {

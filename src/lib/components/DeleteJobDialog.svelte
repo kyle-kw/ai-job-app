@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AlertTriangle, Trash2, X } from 'lucide-svelte';
-  import { modalFocus } from '$lib/modal-focus';
+  import { modalFocus } from '#lib/modal-focus';
 
   export let open = false;
   export let mode: 'single' | 'bulk' = 'single';
@@ -60,7 +60,7 @@
       class="mt-5 rounded-xl border px-4 py-3 text-xs leading-5 body-muted"
       style="border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); background: var(--danger-soft);"
     >
-      删除后无法撤销，相关的匹配结果、招呼语和岗位详情也会一并移除。
+      删除后无法撤销，相关的匹配结果、招呼语、岗位详情、岗位简历和投递跟进记录会一并移除。
     </div>
     <div class="mt-6 flex justify-end gap-2">
       <button class="btn" data-cancel-delete disabled={busy} on:click={close}>取消</button>

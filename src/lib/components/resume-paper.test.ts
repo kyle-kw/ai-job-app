@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
-import { mockResume } from '$lib/mock-data';
-import { resumeTemplate } from '$lib/resume-templates';
+import { mockResume } from '#lib/mock-data';
+import { resumeTemplate } from '#lib/resume-templates';
 import ResumePaper from './ResumePaper.svelte';
 
 afterEach(cleanup);

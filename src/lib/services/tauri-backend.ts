@@ -14,9 +14,12 @@ import type {
   ClearDataScope,
   DeleteJobsResult,
   FitAnalysisResult,
+  FitBatchRetryResult,
   ImportResumePayload,
   InterviewPreparationState,
   Job,
+  JobApplication,
+  JobApplicationStatus,
   JobFilterOptions,
   JobOption,
   JobPage,
@@ -47,7 +50,7 @@ import type {
   SearchSpec,
   TaskEvent,
   UpdateEvent
-} from '$lib/types';
+} from '#lib/types';
 
 import type { Backend } from './backend-contract';
 
@@ -66,6 +69,13 @@ export const tauriBackend = {
   },
   async getJob(jobId: string): Promise<Job> {
     return invoke('get_job', { jobId });
+  },
+  async setJobApplication(
+    jobId: string,
+    status: JobApplicationStatus,
+    note: string
+  ): Promise<JobApplication> {
+    return invoke('set_job_application', { jobId, status, note });
   },
   async deleteJob(jobId: string): Promise<DeleteJobsResult> {
     return invoke('delete_job', { jobId });
@@ -127,6 +137,9 @@ export const tauriBackend = {
   async getResumeVariant(variantId: string): Promise<ResumeVariantDetail> {
     return invoke('get_resume_variant', { variantId });
   },
+  async getResumeVariantForJob(jobId: string): Promise<ResumeVariantSummary | null> {
+    return invoke('get_resume_variant_for_job', { jobId });
+  },
   async createResumeVariant(
     jobId: string,
     expectedResumeVersion: number
@@ -180,6 +193,9 @@ export const tauriBackend = {
   },
   async startFitBatchForQuery(query: JobQuery): Promise<string> {
     return invoke('start_fit_batch_for_query', { query });
+  },
+  async retryFitBatch(taskId: string): Promise<FitBatchRetryResult> {
+    return invoke('retry_fit_batch', { taskId });
   },
   async openJobSource(jobId: string): Promise<void> {
     return invoke('open_job_source', { jobId });

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { LoaderCircle, RefreshCw, X } from 'lucide-svelte';
-  import { modalFocus } from '$lib/modal-focus';
-  import type { ResumeRebasePreview, ResumeRebaseResolution } from '$lib/types';
+  import { modalFocus } from '#lib/modal-focus';
+  import type { ResumeRebasePreview, ResumeRebaseResolution } from '#lib/types';
 
   export let open = false;
   export let preview: ResumeRebasePreview | null = null;

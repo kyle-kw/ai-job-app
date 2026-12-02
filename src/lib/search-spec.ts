@@ -1,4 +1,4 @@
-import type { SearchSpec } from '$lib/types';
+import type { SearchSpec } from '#lib/types';
 
 export const DEFAULT_SEARCH_SPEC: Readonly<SearchSpec> = Object.freeze({
   keyword: '',

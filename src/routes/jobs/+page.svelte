@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { beforeNavigate, replaceState } from '$app/navigation';
+  import { beforeNavigate, goto, replaceState } from '$app/navigation';
   import {
     ArrowUpRight,
     BriefcaseBusiness,
@@ -9,25 +9,31 @@
     ChevronDown,
     Clipboard,
     Download,
+    FileText,
     Filter,
     Info,
     MapPin,
     MessageCircle,
+    MoreHorizontal,
     Search,
     Sparkles,
     Trash2,
     X,
     XCircle
   } from 'lucide-svelte';
-  import DeleteJobDialog from '$lib/components/DeleteJobDialog.svelte';
-  import FitScore from '$lib/components/FitScore.svelte';
-  import JobSkillFilter from '$lib/components/JobSkillFilter.svelte';
-  import JobSearchDialog from '$lib/components/JobSearchDialog.svelte';
-  import JobDetailPanel from '$lib/components/jobs/JobDetailPanel.svelte';
-  import JobFilterSidebar from '$lib/components/jobs/JobFilterSidebar.svelte';
-  import JobListPanel from '$lib/components/jobs/JobListPanel.svelte';
-  import { chooseLocalExportPath, localExportStamp } from '$lib/export-file';
-  import { COMPANY_SCALE_FILTER_OPTIONS, type CompanyScaleFilterCode } from '$lib/job-filters';
+  import DeleteJobDialog from '#lib/components/DeleteJobDialog.svelte';
+  import { effectiveFitScore } from '#lib/fit';
+  import FitScore from '#lib/components/FitScore.svelte';
+  import JobSkillFilter from '#lib/components/JobSkillFilter.svelte';
+  import JobSearchDialog from '#lib/components/JobSearchDialog.svelte';
+  import JobDetailPanel from '#lib/components/jobs/JobDetailPanel.svelte';
+  import JobListPanel from '#lib/components/jobs/JobListPanel.svelte';
+  import { chooseLocalExportPath, localExportStamp } from '#lib/export-file';
+  import {
+    COMPANY_SCALE_FILTER_OPTIONS,
+    JOB_APPLICATION_LABELS,
+    type CompanyScaleFilterCode
+  } from '#lib/job-filters';
   import {
     invalidateJobsBrowseData,
     jobsBrowseDataKey,
@@ -41,21 +47,34 @@
     restoreJobsListScrollTop,
     saveJobsBrowseSnapshot,
     type JobsBrowseSnapshot
-  } from '$lib/jobs-browse-cache';
-  import { backend } from '$lib/services/backend';
-  import { latestCompletedScrapeRun } from '$lib/scrape-history';
-  import { createSearchSpec } from '$lib/search-spec';
-  import { refresh, snapshot, startScrape } from '$lib/stores/app';
+  } from '#lib/jobs-browse-cache';
+  import { modalFocus } from '#lib/modal-focus';
+  import { backend } from '#lib/services/backend';
+  import { latestCompletedScrapeRun } from '#lib/scrape-history';
+  import { createSearchSpec } from '#lib/search-spec';
+  import { refresh, snapshot, startScrape } from '#lib/stores/app';
   import type {
     Job,
+    JobApplicationStatus,
     JobFilterOptions,
     JobQuery,
     JobSort,
     ReportSalaryBand,
+    ResumeVariantSummary,
     SearchSpec
-  } from '$lib/types';
+  } from '#lib/types';
 
   let selectedId = '';
+  let applicationFilter: JobApplicationStatus | '' = '';
+  let applicationEdit: { jobId: string; status: JobApplicationStatus; note: string } | null = null;
+  let applicationSaving = false;
+  let applicationError = '';
+  let selectedVariant: ResumeVariantSummary | null = null;
+  let variantLookupJobId = '';
+  let variantLookupRequest = 0;
+  let variantLoading = false;
+  let variantCreating = false;
+  const applicationOptions = Object.entries(JOB_APPLICATION_LABELS);
   let query = '';
   let minScore = 0;
   let onlyNew = false;
@@ -113,7 +132,8 @@
     nextSkills: string[],
     nextExperience: string,
     nextSalaryBand: ReportSalaryBand,
-    nextSort: JobSort
+    nextSort: JobSort,
+    nextApplicationStatus: JobApplicationStatus | ''
   ) =>
     JSON.stringify([
       nextQuery.trim(),
@@ -126,7 +146,8 @@
       nextSkills,
       nextExperience,
       nextSalaryBand,
-      nextSort
+      nextSort,
+      nextApplicationStatus
     ]);
   $: filterKey = makeFilterKey(
     query,
@@ -139,7 +160,8 @@
     skillFilters,
     experienceFilter,
     salaryBandFilter,
-    sort
+    sort,
+    applicationFilter
   );
   $: if (mounted && filterKey !== lastFilterKey) {
     lastFilterKey = filterKey;
@@ -184,6 +206,7 @@
     }
   }
   $: selected = jobs.find((job) => job.id === selectedId) as Job | undefined;
+  $: if (mounted && selectedId !== variantLookupJobId) void loadVariantForJob(selectedId);
   $: detailExtractionRunning =
     extractionStarting ||
     $snapshot.tasks.some(
@@ -212,7 +235,8 @@
     keywordKeys.length ||
     skillFilters.length ||
     experienceFilter ||
-    salaryBandFilter
+    salaryBandFilter ||
+    applicationFilter
   );
 
   function currentJobQuery(cursor: string | null = null): JobQuery {
@@ -229,7 +253,8 @@
       experience: experienceFilter,
       salaryBand: salaryBandFilter,
       sort,
-      cursor
+      cursor,
+      ...(applicationFilter ? { applicationStatus: applicationFilter } : {})
     };
   }
 
@@ -256,7 +281,8 @@
       skillFilters,
       experienceFilter,
       salaryBandFilter,
-      sort
+      sort,
+      applicationFilter
     );
     const requestedDataKey = jobsBrowseDataKey($snapshot);
     jobsLoading = true;
@@ -318,8 +344,10 @@
       pendingDetailCount = result.pendingDetailCount;
       nextCursor = result.nextCursor ?? null;
     } catch (error) {
-      if (requestId === jobsRequestId)
-        jobsError = error instanceof Error ? error.message : String(error);
+      if (requestId !== jobsRequestId) return;
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.startsWith('fit_context_changed:')) await reloadJobs();
+      else jobsError = message;
     } finally {
       if (requestId === jobsRequestId) jobsLoading = false;
     }
@@ -336,18 +364,20 @@
     return { destroy: () => observer.disconnect() };
   }
 
-  function dismissBatchMenu(node: HTMLElement) {
+  function dismissMenu(node: HTMLDetailsElement) {
     const onPointerDown = (event: PointerEvent) => {
-      const details = node as HTMLDetailsElement;
-      if (details.open && event.target && !node.contains(event.target as Node)) {
-        details.open = false;
-        batchMenuOpen = false;
-      }
+      if (node.open && event.target instanceof Node && !node.contains(event.target))
+        node.open = false;
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && (node as HTMLDetailsElement).open) {
-        (node as HTMLDetailsElement).open = false;
-        batchMenuOpen = false;
+      if (
+        !event.defaultPrevented &&
+        event.key === 'Escape' &&
+        node.open &&
+        node.contains(document.activeElement)
+      ) {
+        node.open = false;
+        node.querySelector('summary')?.focus();
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -404,6 +434,10 @@
     browseHref = `${url.pathname}${url.search}${url.hash}`;
     jobsBrowseHref.set(browseHref);
     const params = url.searchParams;
+    const status = params.get('application');
+    if (status && Object.hasOwn(JOB_APPLICATION_LABELS, status)) {
+      applicationFilter = status as JobApplicationStatus;
+    }
     requestedJobId = params.get('job');
     fromReport = params.get('from') === 'report';
     keywordKeys = [
@@ -460,7 +494,8 @@
       skillFilters,
       experienceFilter,
       salaryBandFilter,
-      sort
+      sort,
+      applicationFilter
     );
     lastTerminalTaskKey = terminalTaskKey;
     lastBrowseRevision = $jobsBrowseRevision;
@@ -548,6 +583,7 @@
   function clearFilters() {
     query = '';
     minScore = 0;
+    applicationFilter = '';
     onlyNew = false;
     companyScaleFilter = '';
     cityFilter = '';
@@ -570,7 +606,8 @@
       'skill',
       'city',
       'experience',
-      'salaryBand'
+      'salaryBand',
+      'application'
     ])
       url.searchParams.delete(key);
     if (fromReport) {
@@ -581,6 +618,7 @@
     if (cityFilter) url.searchParams.set('city', cityFilter);
     if (experienceFilter) url.searchParams.set('experience', experienceFilter);
     if (salaryBandFilter) url.searchParams.set('salaryBand', salaryBandFilter);
+    if (applicationFilter) url.searchParams.set('application', applicationFilter);
     const nextUrl = `${url.pathname}${url.search}${url.hash}`;
     browseHref = nextUrl;
     jobsBrowseHref.set(nextUrl);
@@ -591,6 +629,71 @@
     const params = new URLSearchParams();
     keywordKeys.forEach((key) => params.append('keyword', key));
     return `/reports?${params.toString()}`;
+  }
+
+  async function loadVariantForJob(jobId: string) {
+    const request = ++variantLookupRequest;
+    variantLookupJobId = jobId;
+    selectedVariant = null;
+    variantLoading = Boolean(jobId);
+    if (!jobId) return;
+    try {
+      const variant = await backend.getResumeVariantForJob(jobId);
+      if (variantLookupRequest === request) selectedVariant = variant;
+    } catch (error) {
+      if (variantLookupRequest === request)
+        showToast(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (variantLookupRequest === request) variantLoading = false;
+    }
+  }
+
+  async function openJobResume() {
+    if (!selected || variantLoading || variantCreating) return;
+    const jobId = selected.id;
+    const resume = $snapshot.resume;
+    variantCreating = true;
+    try {
+      const variant =
+        selectedVariant ??
+        (resume ? await backend.createResumeVariant(jobId, resume.version) : null);
+      if (selectedId === jobId) {
+        if (variant) selectedVariant = variant;
+        await goto(variant ? '/resume?variantId=' + encodeURIComponent(variant.id) : '/resume');
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error));
+      await refresh();
+    } finally {
+      variantCreating = false;
+    }
+  }
+
+  function editApplication() {
+    if (!selected) return;
+    applicationError = '';
+    applicationEdit = {
+      jobId: selected.id,
+      status: selected.application?.status ?? 'untracked',
+      note: selected.application?.note ?? ''
+    };
+  }
+
+  async function saveApplication() {
+    if (!applicationEdit || applicationSaving) return;
+    const { jobId, status, note } = applicationEdit;
+    applicationSaving = true;
+    try {
+      const application = await backend.setJobApplication(jobId, status, note);
+      jobs = jobs.map((job) => (job.id === jobId ? { ...job, application } : job));
+      applicationEdit = null;
+      invalidateJobsBrowseData();
+      showToast('已保存投递跟进');
+    } catch (error) {
+      applicationError = error instanceof Error ? error.message : String(error);
+    } finally {
+      applicationSaving = false;
+    }
   }
 
   async function openSource() {
@@ -744,123 +847,169 @@
   }
 </script>
 
-<div class="flex h-[calc(100vh-74px)] min-h-[646px] overflow-hidden">
-  <JobFilterSidebar>
-    <button
-      class="btn-primary mb-4 w-full"
-      type="button"
-      on:click|stopPropagation={openSearchDialog}
-      disabled={scrapeTaskRunning}
-      ><Search size={16} />{scrapeTaskRunning ? '岗位抓取中…' : '抓取新岗位'}</button
-    >
-    <label class="relative block">
-      <Search size={15} class="pointer-events-none absolute left-3 top-3 body-muted" />
-      <input class="input pl-9" bind:value={query} placeholder="搜索岗位或公司" />
-    </label>
-    <div class="mt-5 flex items-center justify-between">
-      <span class="eyebrow flex items-center gap-1.5"><Filter size={13} />筛选条件</span
-      >{#if hasActiveFilters}<button class="text-xs text-brand" on:click={clearFilters}
-          >清除筛选</button
-        >{/if}
-    </div>
-    <label class="mt-4 block"
-      ><span class="label flex justify-between"
-        ><span>最低匹配度</span><span class="text-brand">{minScore}%</span></span
-      ><input
-        class="w-full accent-[var(--brand)]"
-        type="range"
-        min="0"
-        max="90"
-        step="10"
-        bind:value={minScore}
-      /></label
-    >
-    <label class="mt-4 block"
-      ><span class="label">城市</span><select class="select" bind:value={cityFilter}
-        ><option value="">不限</option
-        >{#if cityFilter && !jobFilterOptions.cities.includes(cityFilter)}<option value={cityFilter}
-            >{cityFilter}</option
-          >{/if}{#each jobFilterOptions.cities as city}<option value={city}>{city}</option
-          >{/each}</select
-      ></label
-    >
-    <label class="mt-4 block"
-      ><span class="label">薪资范围</span><select class="select" bind:value={salaryBandFilter}
-        >{#each JOB_SALARY_BAND_OPTIONS as option}<option value={option.value}
-            >{option.label}</option
-          >{/each}</select
-      ></label
-    >
-    <label class="mt-4 block"
-      ><span class="label">经验要求</span><select class="select" bind:value={experienceFilter}
-        ><option value="">不限</option
-        >{#if experienceFilter && !jobFilterOptions.experiences.includes(experienceFilter)}<option
-            value={experienceFilter}>{experienceFilter}</option
-          >{/if}{#each jobFilterOptions.experiences as experience}<option value={experience}
-            >{experience}</option
-          >{/each}</select
-      ></label
-    >
-    <label class="mt-4 block"
-      ><span class="label">公司规模</span><select class="select" bind:value={companyScaleFilter}
-        >{#each COMPANY_SCALE_FILTER_OPTIONS as option}<option value={option.value}
-            >{option.label}</option
-          >{/each}</select
-      ></label
-    >
-    <div class="mt-4">
-      <span class="label">技能（同时包含）</span><JobSkillFilter
-        options={jobFilterOptions.skills}
-        bind:selected={skillFilters}
-      />
-    </div>
-    <label
-      class="mt-4 flex items-center gap-2 text-sm"
-      class:cursor-pointer={Boolean(latestCompletedScrape)}
-      class:opacity-60={!latestCompletedScrape}
-      ><input
-        class="h-4 w-4 accent-[var(--brand)]"
-        type="checkbox"
-        bind:checked={onlyNew}
-        disabled={!latestCompletedScrape}
-      />最近一次抓取新增</label
-    >
-    <p class="ml-6 mt-1 truncate text-[11px] body-muted" title={latestScrapeLabel()}>
-      {latestScrapeLabel()}
-    </p>
-    <label class="mt-3 flex cursor-pointer items-center gap-2 text-sm"
-      ><input
-        class="h-4 w-4 accent-[var(--brand)]"
-        type="checkbox"
-        bind:checked={missingDescription}
-      />只看无原始详情</label
-    >
-    {#if missingDescription && totalJobs > 0}
-      <button
-        class="btn-danger mt-4 w-full"
-        on:click={requestDeleteFilteredMissingJobs}
-        disabled={bulkDeleting}
-        ><Trash2 size={15} />{bulkDeleting ? '正在删除…' : `删除无详情岗位（${totalJobs}）`}</button
+<div
+  class="grid h-[calc(100vh-74px)] min-h-[646px] grid-cols-[clamp(320px,37%,440px)_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden"
+>
+  <section
+    aria-label="岗位筛选"
+    class="col-span-2 z-20 border-b bg-panel px-4 py-3"
+    style="border-color: var(--line);"
+  >
+    <div class="flex flex-wrap items-center gap-2">
+      <label class="relative block min-w-[180px] flex-1">
+        <Search size={15} class="pointer-events-none absolute left-3 top-3 body-muted" />
+        <input
+          class="input pl-9"
+          bind:value={query}
+          aria-label="搜索岗位或公司"
+          placeholder="搜索岗位或公司"
+        />
+      </label>
+      <label class="block w-[115px] shrink-0"
+        ><span class="sr-only">城市</span><select class="select" bind:value={cityFilter}
+          ><option value="">全部城市</option
+          >{#if cityFilter && !jobFilterOptions.cities.includes(cityFilter)}<option
+              value={cityFilter}>{cityFilter}</option
+            >{/if}{#each jobFilterOptions.cities as city}<option value={city}>{city}</option
+            >{/each}</select
+        ></label
       >
-    {/if}
-    <div class="my-5 divider"></div>
-    <div class="space-y-2 text-xs body-muted">
-      <div class="flex justify-between">
-        <span>岗位数量</span><strong class="text-ink">{totalJobs}</strong>
-      </div>
-      <div class="flex justify-between">
-        <span>数据来源</span><strong class="text-ink">BOSS 直聘</strong>
-      </div>
-      <div class="flex items-center justify-between gap-2">
-        <span>全部岗位详情</span>{#if pendingDetailCount > 0}<button
-            class="font-semibold text-brand disabled:opacity-60"
-            on:click={extractJobDetails}
-            disabled={detailExtractionRunning}
-            >{detailExtractionRunning ? '提取中…' : `${pendingDetailCount} 条待提取`}</button
-          >{:else}<strong class="text-success">已完成</strong>{/if}
-      </div>
+      <label class="block w-[115px] shrink-0"
+        ><span class="sr-only">薪资范围</span><select class="select" bind:value={salaryBandFilter}
+          >{#each JOB_SALARY_BAND_OPTIONS as option}<option value={option.value}
+              >{option.value ? option.label : '全部薪资'}</option
+            >{/each}</select
+        ></label
+      >
+      <label class="block w-[115px] shrink-0">
+        <span class="sr-only">投递状态</span>
+        <select class="select" bind:value={applicationFilter}>
+          <option value="">投递状态</option>
+          {#each applicationOptions as [value, label]}
+            <option {value}>{label}</option>
+          {/each}
+        </select>
+      </label>
+      <details class="group relative shrink-0" use:dismissMenu>
+        <!-- svelte-ignore a11y_no_redundant_roles -->
+        <summary
+          class="btn cursor-pointer list-none [&::-webkit-details-marker]:hidden"
+          role="button"
+        >
+          <Filter size={15} />更多筛选 <ChevronDown
+            size={13}
+            class="transition group-open:rotate-180"
+          />
+        </summary>
+        <div
+          class="absolute right-0 top-full z-30 mt-2 w-[380px] rounded-xl border bg-panel p-4 shadow-xl"
+          style="border-color: var(--line);"
+        >
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block"
+              ><span class="label">经验要求</span><select
+                class="select"
+                bind:value={experienceFilter}
+                ><option value="">不限</option
+                >{#if experienceFilter && !jobFilterOptions.experiences.includes(experienceFilter)}<option
+                    value={experienceFilter}>{experienceFilter}</option
+                  >{/if}{#each jobFilterOptions.experiences as experience}<option value={experience}
+                    >{experience}</option
+                  >{/each}</select
+              ></label
+            >
+            <label class="block"
+              ><span class="label">公司规模</span><select
+                class="select"
+                bind:value={companyScaleFilter}
+                >{#each COMPANY_SCALE_FILTER_OPTIONS as option}<option value={option.value}
+                    >{option.label}</option
+                  >{/each}</select
+              ></label
+            >
+            <div class="col-span-2">
+              <span class="label">技能（同时包含）</span><JobSkillFilter
+                options={jobFilterOptions.skills}
+                bind:selected={skillFilters}
+              />
+            </div>
+          </div>
+          <label class="mt-4 block"
+            ><span class="label flex justify-between"
+              ><span>最低匹配度</span><span class="text-brand">{minScore}%</span></span
+            ><input
+              class="w-full accent-[var(--brand)]"
+              type="range"
+              min="0"
+              max="90"
+              step="10"
+              bind:value={minScore}
+            /></label
+          >
+          <label
+            class="mt-4 flex items-center gap-2 text-sm"
+            class:cursor-pointer={Boolean(latestCompletedScrape)}
+            class:opacity-60={!latestCompletedScrape}
+            ><input
+              class="h-4 w-4 accent-[var(--brand)]"
+              type="checkbox"
+              bind:checked={onlyNew}
+              disabled={!latestCompletedScrape}
+            />最近一次抓取新增</label
+          >
+          <p class="ml-6 mt-1 truncate text-[11px] body-muted" title={latestScrapeLabel()}>
+            {latestScrapeLabel()}
+          </p>
+          <label class="mt-3 flex cursor-pointer items-center gap-2 text-sm"
+            ><input
+              class="h-4 w-4 accent-[var(--brand)]"
+              type="checkbox"
+              bind:checked={missingDescription}
+            />只看无原始详情</label
+          >
+          {#if missingDescription && totalJobs > 0}
+            <button
+              class="btn-danger mt-4 w-full"
+              on:click={requestDeleteFilteredMissingJobs}
+              disabled={bulkDeleting}
+              ><Trash2 size={15} />{bulkDeleting
+                ? '正在删除…'
+                : `删除无详情岗位（${totalJobs}）`}</button
+            >
+          {/if}
+        </div>
+      </details>
+      <button
+        class="btn-primary shrink-0"
+        type="button"
+        on:click|stopPropagation={openSearchDialog}
+        disabled={scrapeTaskRunning}
+        ><Search size={16} />{scrapeTaskRunning ? '岗位抓取中…' : '抓取新岗位'}</button
+      >
     </div>
-  </JobFilterSidebar>
+    {#if hasActiveFilters}
+      <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs" aria-label="已选筛选条件">
+        {#if query.trim()}<span class="chip">搜索 · {query.trim()}</span>{/if}
+        {#if cityFilter}<span class="chip">{cityFilter}</span>{/if}
+        {#if salaryBandFilter}<span class="chip"
+            >{JOB_SALARY_BAND_OPTIONS.find((item) => item.value === salaryBandFilter)?.label}</span
+          >{/if}
+        {#if companyScaleFilter}<span class="chip"
+            >{COMPANY_SCALE_FILTER_OPTIONS.find((item) => item.value === companyScaleFilter)
+              ?.label}</span
+          >{/if}
+        {#if minScore}<span class="chip">匹配度 ≥ {minScore}%</span>{/if}
+        {#if experienceFilter}<span class="chip">{experienceFilter}</span>{/if}
+        {#each skillFilters as skill (skill)}<span class="chip">{skill}</span>{/each}
+        {#if onlyNew}<span class="chip">最近新增</span>{/if}
+        {#if missingDescription}<span class="chip">无原始详情</span>{/if}
+        {#if applicationFilter}<span class="chip">{JOB_APPLICATION_LABELS[applicationFilter]}</span
+          >{/if}
+        {#if keywordKeys.length}<span class="chip">{keywordKeys.length} 组报告关键词</span>{/if}
+        <button type="button" class="text-brand" on:click={clearFilters}>清除筛选</button>
+      </div>
+    {/if}
+  </section>
 
   <JobListPanel>
     <div
@@ -884,7 +1033,7 @@
               ><option value="salary-desc">薪资优先</option></select
             ></label
           >
-          <details class="group relative" bind:open={batchMenuOpen} use:dismissBatchMenu>
+          <details class="group relative" bind:open={batchMenuOpen} use:dismissMenu>
             <!-- svelte-ignore a11y_no_redundant_roles -->
             <summary
               class="btn h-8 cursor-pointer list-none px-2.5 text-[11px] [&::-webkit-details-marker]:hidden"
@@ -920,6 +1069,19 @@
                   ? '正在导出…'
                   : `导出当前结果（${totalJobs}）`}</button
               >
+              {#if pendingDetailCount > 0}
+                <button
+                  class="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-[var(--brand-faint)] disabled:opacity-50"
+                  on:click={() => {
+                    batchMenuOpen = false;
+                    void extractJobDetails();
+                  }}
+                  disabled={detailExtractionRunning}
+                  ><Sparkles size={14} />{detailExtractionRunning
+                    ? '提取中…'
+                    : '提取全部待处理详情（' + pendingDetailCount + '）'}</button
+                >
+              {/if}
             </div>
           </details>
         </div>
@@ -979,16 +1141,19 @@
           }}
         >
           <div class="flex gap-3">
-            <FitScore score={job.fit?.overallScore ?? 0} size="sm" />
+            <FitScore score={effectiveFitScore(job.fit)} needsUpdate={Boolean(job.fit)} size="sm" />
             <div class="min-w-0 flex-1">
               <div class="flex items-start justify-between gap-2">
                 <h3 class="line-clamp-1 text-sm font-semibold">{job.title}</h3>
                 <div class="flex shrink-0 gap-1">
-                  {#if job.fit?.cacheStatus === 'stale'}<span class="chip px-2 py-0.5 text-warning"
-                      >待更新</span
-                    >{/if}{#if job.isNew}<span class="chip-brand px-2 py-0.5">新</span>{/if}
+                  {#if job.isNew}<span class="chip-brand px-2 py-0.5">新</span>{/if}
                 </div>
               </div>
+              {#if job.application?.status && job.application.status !== 'untracked'}
+                <span class="chip-brand mt-1 w-fit"
+                  >{JOB_APPLICATION_LABELS[job.application.status]}</span
+                >
+              {/if}
               <p class="mt-1 truncate text-xs body-muted">
                 {job.company} · {job.location.split('·').slice(0, 2).join('·')}
               </p>
@@ -1044,27 +1209,64 @@
             </div>
           </div>
           <div class="mt-4 flex flex-wrap items-center justify-end gap-2">
-            {#if selected.greeting}
-              <button class="btn" on:click={copyGreeting}><Clipboard size={14} />复制招呼语</button>
-            {:else}
-              <button class="btn" disabled={greetingBusy} on:click={greeting}
-                ><MessageCircle size={15} />{greetingBusy ? '正在生成…' : '生成一句招呼语'}</button
-              >
-            {/if}
+            <button class="btn" title="编辑投递跟进" on:click={editApplication}
+              >{JOB_APPLICATION_LABELS[selected.application?.status ?? 'untracked']}</button
+            >
             <button
-              class="btn-danger"
-              on:click={requestDeleteSelectedJob}
-              disabled={deletingJobId === selected.id}
-              ><Trash2 size={14} />{deletingJobId === selected.id
-                ? '正在删除…'
-                : '删除岗位'}</button
-            >
-            <button class="btn" on:click={openSource}>查看原岗位 <ArrowUpRight size={15} /></button>
-            <a
               class="btn-primary"
-              href={`/resume?job=${encodeURIComponent(selected.id)}&assistant=1`}
-              ><Sparkles size={15} />用此岗位优化主简历</a
+              on:click={openJobResume}
+              disabled={variantLoading || variantCreating}
             >
+              <FileText size={15} />{variantCreating
+                ? '正在打开…'
+                : variantLoading
+                  ? '岗位简历'
+                  : selectedVariant
+                    ? '打开岗位简历'
+                    : $snapshot.resume
+                      ? '创建岗位简历'
+                      : '先导入主简历'}
+            </button>
+            {#key selected.id}
+              <details class="group relative" use:dismissMenu>
+                <!-- svelte-ignore a11y_no_redundant_roles -->
+                <summary
+                  class="btn cursor-pointer list-none [&::-webkit-details-marker]:hidden"
+                  role="button"
+                  aria-label="更多岗位操作"
+                >
+                  <MoreHorizontal size={17} />更多
+                </summary>
+                <div
+                  class="absolute right-0 top-full z-30 mt-2 grid w-52 gap-1 rounded-xl border bg-panel p-2 shadow-xl"
+                  style="border-color: var(--line);"
+                >
+                  <button class="btn-ghost justify-start" on:click={openSource}
+                    ><ArrowUpRight size={15} />查看原岗位</button
+                  >
+                  {#if selected.greeting}
+                    <button class="btn-ghost justify-start" on:click={copyGreeting}
+                      ><Clipboard size={14} />复制招呼语</button
+                    >
+                  {:else}
+                    <button
+                      class="btn-ghost justify-start"
+                      disabled={greetingBusy}
+                      on:click={greeting}
+                    >
+                      <MessageCircle size={15} />{greetingBusy ? '正在生成…' : '生成一句招呼语'}
+                    </button>
+                  {/if}
+                  <button
+                    class="btn-ghost justify-start text-danger"
+                    on:click={requestDeleteSelectedJob}
+                    disabled={deletingJobId === selected.id}
+                  >
+                    <Trash2 size={14} />{deletingJobId === selected.id ? '正在删除…' : '删除岗位'}
+                  </button>
+                </div>
+              </details>
+            {/key}
           </div>
         </div>
         <nav class="flex gap-6" aria-label="岗位详情切换">
@@ -1078,13 +1280,23 @@
             class="tab"
             on:click={() => (activeTab = 'fit')}
             >匹配分析 {#if selected.fit}<span class="ml-1 text-brand"
-                >{selected.fit.overallScore}%</span
+                >{effectiveFitScore(selected.fit) === null
+                  ? '需重算'
+                  : selected.fit.overallScore + '%'}</span
               >{/if}</button
           >
         </nav>
       </div>
 
       <div class="mx-auto max-w-[920px] p-6">
+        {#if selected.application?.note}
+          <div class="panel mb-4 px-5 py-3">
+            <p class="text-xs font-semibold body-muted">跟进备注</p>
+            <p class="mt-1 whitespace-pre-wrap break-words text-sm">
+              {selected.application.note}
+            </p>
+          </div>
+        {/if}
         {#if activeTab === 'description'}
           <div class="space-y-4 animate-lift">
             <article class="panel p-6">
@@ -1381,11 +1593,59 @@
   </JobDetailPanel>
 </div>
 
+{#if applicationEdit}
+  <div class="fixed inset-0 z-50 grid place-items-center bg-black/25 p-4">
+    <div
+      class="panel w-full max-w-md p-6 shadow-xl"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="application-title"
+      tabindex="-1"
+      use:modalFocus={{ close: () => (applicationEdit = null), canClose: !applicationSaving }}
+    >
+      <h2 id="application-title" class="text-lg font-semibold">投递跟进</h2>
+      <form class="mt-4 space-y-4" on:submit|preventDefault={saveApplication}>
+        <label class="block">
+          <span class="label">跟进状态</span>
+          <select class="select" bind:value={applicationEdit.status} disabled={applicationSaving}>
+            {#each applicationOptions as [value, label]}
+              <option {value}>{label}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="block">
+          <span class="label">跟进备注</span>
+          <textarea
+            class="input min-h-24 py-2"
+            rows="4"
+            bind:value={applicationEdit.note}
+            disabled={applicationSaving}></textarea>
+        </label>
+        {#if applicationError}<p role="alert" class="text-sm text-danger">
+            {applicationError}
+          </p>{/if}
+        <div class="flex justify-end gap-2">
+          <button
+            type="button"
+            class="btn"
+            disabled={applicationSaving}
+            on:click={() => (applicationEdit = null)}>取消</button
+          >
+          <button type="submit" class="btn-primary" disabled={applicationSaving}
+            >{applicationSaving ? '正在保存…' : '保存跟进'}</button
+          >
+        </div>
+      </form>
+    </div>
+  </div>
+{/if}
+
 <JobSearchDialog
   bind:open={searchDialogOpen}
   bind:searchSpec
   {scraping}
   {scrapeTaskRunning}
+  bossReady={$snapshot.readiness.boss}
   onStart={runScrape}
 />
 

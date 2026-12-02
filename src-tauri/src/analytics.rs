@@ -1050,6 +1050,7 @@ mod tests {
             greeting: None,
             patches: vec![],
             structured_details: None,
+            application: None,
         }
     }
 

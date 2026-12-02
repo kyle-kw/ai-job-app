@@ -1,7 +1,7 @@
 <script lang="ts">
   import { AlertTriangle, Trash2, X } from 'lucide-svelte';
-  import { modalFocus } from '$lib/modal-focus';
-  import type { ClearDataScope } from '$lib/types';
+  import { modalFocus } from '#lib/modal-focus';
+  import type { ClearDataScope } from '#lib/types';
 
   export let open = false;
   export let scope: ClearDataScope = 'modelKeys';

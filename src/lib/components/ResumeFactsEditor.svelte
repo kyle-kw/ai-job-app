@@ -7,9 +7,9 @@
     mergeResumeFacts,
     resumeFactCategoryLabel,
     resumeFactGuidance
-  } from '$lib/resume-facts';
-  import type { ResumeFact, ResumeFactCategory, ResumeProfile } from '$lib/types';
-  import { modalFocus } from '$lib/modal-focus';
+  } from '#lib/resume-facts';
+  import type { ResumeFact, ResumeFactCategory, ResumeProfile } from '#lib/types';
+  import { modalFocus } from '#lib/modal-focus';
 
   export let resume: ResumeProfile;
   export let saving = false;

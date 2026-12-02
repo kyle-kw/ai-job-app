@@ -5,59 +5,33 @@
     BarChart3,
     Bot,
     BriefcaseBusiness,
-    CheckCircle2,
-    Circle,
     FileText,
-    KeyRound,
-    RefreshCw,
-    Rocket,
     Search,
     ShieldCheck,
-    Sparkles,
-    XCircle
+    Sparkles
   } from 'lucide-svelte';
-  import BossSetupCard from '$lib/components/BossSetupCard.svelte';
-  import FitScore from '$lib/components/FitScore.svelte';
-  import JobSearchDialog from '$lib/components/JobSearchDialog.svelte';
-  import MarkdownView from '$lib/components/MarkdownView.svelte';
-  import { availableProviderConfigs } from '$lib/provider-policy';
-  import { latestNonEmptyScrapeRun } from '$lib/scrape-history';
-  import { createSearchSpec } from '$lib/search-spec';
-  import { backend } from '$lib/services/backend';
-  import { loading, refresh, snapshot, startScrape } from '$lib/stores/app';
-  import type {
-    AiProviderConfig,
-    JobPage,
-    JobQuery,
-    ProviderTestResult,
-    SearchSpec
-  } from '$lib/types';
+  import { effectiveFitScore } from '#lib/fit';
+  import FitScore from '#lib/components/FitScore.svelte';
+  import JobSearchDialog from '#lib/components/JobSearchDialog.svelte';
+  import MarkdownView from '#lib/components/MarkdownView.svelte';
+  import { latestNonEmptyScrapeRun } from '#lib/scrape-history';
+  import { createSearchSpec } from '#lib/search-spec';
+  import { backend } from '#lib/services/backend';
+  import { loading, snapshot, startScrape } from '#lib/stores/app';
+  import type { JobPage, JobQuery, SearchSpec } from '#lib/types';
 
-  let llmDraft: AiProviderConfig | null = null;
-  let llmDraftId = '';
-  let apiKey = '';
-  let testingLlm = false;
-  let llmResult: ProviderTestResult | null = null;
-  let llmError = '';
   let mounted = false;
-  let dashboardActive = false;
+  let loadedDashboardKey = '';
   let dashboardLoading = false;
   let dashboardError = '';
   let dashboardPage: JobPage | null = null;
   let newJobCount = 0;
   let dashboardRequestId = 0;
-  let lastTerminalScrapeKey = '';
   let searchDialogOpen = false;
   let scraping = false;
   let searchSpec: SearchSpec = createSearchSpec();
   let toast = '';
 
-  const stateLabel = {
-    needs_setup: '待配置',
-    running: '配置中',
-    ready: '已完成',
-    failed: '配置失败'
-  } as const;
   const emptyJobQuery = (onlyNew = false): JobQuery => ({
     query: '',
     minScore: 0,
@@ -69,23 +43,6 @@
     cursor: null
   });
 
-  $: setupComplete = $snapshot.readiness.boss && $snapshot.readiness.ai;
-  $: completedSetupSteps = Number($snapshot.readiness.boss) + Number($snapshot.readiness.ai);
-  $: setupProgress = completedSetupSteps * 50;
-  $: llmState =
-    $snapshot.configuration?.llm?.state ?? ($snapshot.readiness.ai ? 'ready' : 'needs_setup');
-  $: availableProviders = availableProviderConfigs($snapshot.providers);
-  $: defaultProvider =
-    availableProviders.find((provider) => provider.isDefault) ??
-    availableProviders.find((provider) => provider.kind === 'xiaomi') ??
-    availableProviders[0];
-  $: if (defaultProvider && llmDraftId !== defaultProvider.id) {
-    llmDraft = structuredClone(defaultProvider);
-    llmDraftId = defaultProvider.id;
-    apiKey = '';
-    llmResult = null;
-    llmError = '';
-  }
   $: latestRun = latestNonEmptyScrapeRun($snapshot.scrapeRuns);
   $: topJobs = dashboardPage?.items.slice(0, 3) ?? [];
   $: scrapeTaskRunning =
@@ -93,55 +50,30 @@
     $snapshot.tasks.some(
       (task) => task.kind === 'scrape' && (task.state === 'queued' || task.state === 'running')
     );
-  $: terminalScrapeKey = $snapshot.tasks
-    .filter(
-      (task) => task.kind === 'scrape' && ['completed', 'failed', 'cancelled'].includes(task.state)
-    )
-    .map((task) => `${task.id}:${task.updatedAt}`)
-    .join('|');
-  $: if (mounted) {
-    if (setupComplete && !dashboardActive) {
-      dashboardActive = true;
-      void loadDashboard();
-    } else if (!setupComplete) {
-      dashboardActive = false;
-    }
-  }
-  $: if (
-    mounted &&
-    setupComplete &&
-    terminalScrapeKey &&
-    terminalScrapeKey !== lastTerminalScrapeKey
-  ) {
-    lastTerminalScrapeKey = terminalScrapeKey;
+  $: dashboardKey = JSON.stringify({
+    resume: [$snapshot.resume?.id, $snapshot.resume?.version, $snapshot.resume?.preferences],
+    model: $snapshot.providers
+      .filter((provider) => provider.isDefault && provider.verified)
+      .map(({ id, baseUrl, model }) => [id, baseUrl, model]),
+    tasks: $snapshot.tasks
+      .filter(
+        (task) =>
+          ['scrape', 'job-detail-extraction', 'fit'].includes(task.kind) &&
+          !['queued', 'running'].includes(task.state)
+      )
+      .map(({ id, updatedAt }) => [id, updatedAt])
+  });
+  $: if (mounted && !$loading && dashboardKey !== loadedDashboardKey) {
+    loadedDashboardKey = dashboardKey;
     void loadDashboard();
   }
 
   onMount(() => {
-    lastTerminalScrapeKey = terminalScrapeKey;
     mounted = true;
+    return () => {
+      dashboardRequestId += 1;
+    };
   });
-
-  async function testAndSaveLlm() {
-    if (!llmDraft) return;
-    testingLlm = true;
-    llmResult = null;
-    llmError = '';
-    try {
-      const saved = await backend.saveProvider({ ...llmDraft, apiKey: apiKey || undefined });
-      llmResult = saved.testResult;
-      if (saved.testResult.ok) {
-        await refresh();
-        const verified = $snapshot.providers.find((provider) => provider.id === llmDraft?.id);
-        if (verified) llmDraft = structuredClone(verified);
-        apiKey = '';
-      }
-    } catch (error) {
-      llmError = error instanceof Error ? error.message : String(error);
-    } finally {
-      testingLlm = false;
-    }
-  }
 
   async function loadDashboard() {
     const requestId = ++dashboardRequestId;
@@ -202,218 +134,6 @@
         <div class="skeleton h-80 rounded-2xl"></div>
       </div>
     </div>
-  {:else if !setupComplete}
-    <section
-      class="dashboard-hero relative overflow-hidden rounded-[24px] border px-7 py-7 shadow-panel"
-      style="border-color: var(--line); background: linear-gradient(115deg, var(--panel) 0%, var(--brand-faint) 100%);"
-    >
-      <div class="dot-grid pointer-events-none absolute inset-y-0 right-0 w-[42%] opacity-40"></div>
-      <div class="hero-content relative flex items-center justify-between gap-8">
-        <div class="max-w-[720px]">
-          <div
-            class="mb-3 inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-xs font-semibold"
-            style="background: var(--brand-soft); color: var(--brand);"
-          >
-            <Sparkles size={13} />首次使用向导
-          </div>
-          <h2 class="text-[29px] font-semibold tracking-[-0.04em]">先完成两项必要配置</h2>
-          <p class="mt-2 text-sm leading-6 body-muted">
-            连接 BOSS
-            专用浏览器并验证默认模型后，就可以开始抓取和分析岗位。配置未完成时，其他页面仍然可以正常查看。
-          </p>
-        </div>
-        <div
-          class="setup-progress-card hidden w-[220px] shrink-0 rounded-2xl border bg-panel p-4 lg:block"
-        >
-          <div class="flex items-center justify-between">
-            <span class="flex items-center gap-2 text-xs font-semibold text-brand"
-              ><Rocket size={15} />配置进度</span
-            >
-            <strong class="text-lg">{completedSetupSteps} / 2</strong>
-          </div>
-          <div
-            class="mt-3 h-2 overflow-hidden rounded-full surface-soft"
-            role="progressbar"
-            aria-label="必要配置进度"
-            aria-valuemin="0"
-            aria-valuemax="2"
-            aria-valuenow={completedSetupSteps}
-          >
-            <span
-              class="block h-full rounded-full bg-brand transition-all"
-              style={`width: ${setupProgress}%`}
-            ></span>
-          </div>
-          <p class="mt-2 text-[11px] body-muted">
-            {completedSetupSteps === 0 ? '从浏览器连接开始' : '再完成一项即可开始搜索'}
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <section class="setup-grid mt-6 grid grid-cols-2 gap-5">
-      <BossSetupCard />
-      <article class="panel overflow-hidden">
-        <div
-          class="flex items-start justify-between border-b px-6 py-5"
-          style="border-color: var(--line);"
-        >
-          <div class="flex gap-3">
-            <span
-              class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand"
-              ><Bot size={19} /></span
-            >
-            <div>
-              <p class="eyebrow">步骤 2</p>
-              <h3 class="section-title mt-1">配置默认模型</h3>
-            </div>
-          </div>
-          <span class:chip-brand={llmState === 'ready'} class="chip"
-            >{#if llmState === 'ready'}<CheckCircle2
-                size={13}
-              />{:else if llmState === 'running'}<Circle
-                size={12}
-                class="animate-spin"
-              />{:else if llmState === 'failed'}<XCircle size={13} />{/if}{stateLabel[
-              llmState
-            ]}</span
-          >
-        </div>
-        <div class="p-6">
-          {#if llmState === 'ready' && defaultProvider}
-            <div
-              class="rounded-xl border p-4"
-              style="border-color: var(--line); background: var(--panel-soft);"
-            >
-              <div class="flex items-start gap-3">
-                <CheckCircle2 size={18} class="mt-0.5 shrink-0 text-success" />
-                <div class="min-w-0">
-                  <p class="text-sm font-semibold">{defaultProvider.name} 已验证</p>
-                  <p class="mt-1 truncate text-xs body-muted">
-                    {defaultProvider.model} · {defaultProvider.baseUrl}
-                  </p>
-                </div>
-              </div>
-            </div>
-            <p class="mt-4 text-xs leading-5 body-muted">
-              只有在你主动使用 AI 功能时，必要的岗位或简历上下文才会发送给当前模型服务商。
-            </p>
-            <a class="btn mt-5 w-full" href="/settings">管理模型配置 <ArrowRight size={15} /></a>
-          {:else if llmDraft}
-            <p class="mb-5 text-sm leading-6 body-muted">
-              填写 API Key 并验证连接。连接成功后 Key 才会保存到系统钥匙串；失败不会保存本次输入。
-            </p>
-            <div class="space-y-4">
-              <label
-                ><span class="label">Base URL</span><input
-                  class="input"
-                  bind:value={llmDraft.baseUrl}
-                  placeholder="https://api.example.com/v1"
-                /></label
-              >{#if llmDraft.baseUrl.trim().toLowerCase().startsWith('http://')}<label
-                  class="flex items-start gap-3 rounded-xl border p-3 text-xs leading-5 text-warning"
-                  style="border-color: var(--warning); background: var(--warning-soft);"
-                  ><input
-                    class="mt-1 h-4 w-4"
-                    type="checkbox"
-                    bind:checked={llmDraft.allowInsecureHttp}
-                  /><span
-                    ><strong>允许不安全 HTTP</strong><br />API Key 和请求内容会通过明文连接发送。</span
-                  ></label
-                >{/if}<label
-                ><span class="label">模型</span><input
-                  class="input"
-                  bind:value={llmDraft.model}
-                  placeholder="模型名称"
-                /></label
-              ><label
-                ><span class="label">API Key</span>
-                <div class="relative">
-                  <KeyRound size={15} class="absolute left-3 top-3 body-muted" /><input
-                    class="input pl-9"
-                    type="password"
-                    bind:value={apiKey}
-                    placeholder={llmDraft.apiKeyRef
-                      ? '已安全保存；留空则使用现有 Key'
-                      : '粘贴你的 API Key'}
-                  />
-                </div></label
-              >
-            </div>
-            {#if llmResult}<div
-                class="mt-4 flex items-start gap-3 rounded-xl border p-3"
-                style={`border-color:${llmResult.ok ? 'var(--success)' : 'var(--danger)'}; background:${llmResult.ok ? 'var(--brand-faint)' : 'var(--danger-soft)'}`}
-              >
-                <svelte:component
-                  this={llmResult.ok ? CheckCircle2 : XCircle}
-                  size={17}
-                  class={llmResult.ok ? 'text-success' : 'text-danger'}
-                />
-                <div>
-                  <p class="text-sm font-semibold">{llmResult.message}</p>
-                  <p class="mt-0.5 text-[11px] body-muted">
-                    延迟 {llmResult.latencyMs} ms · 结构化输出 {llmResult.structuredOutput
-                      ? '正常'
-                      : '未通过'}
-                  </p>
-                </div>
-              </div>{/if}
-            {#if llmError}<p class="mt-3 text-xs text-danger">{llmError}</p>{/if}
-            <button
-              class="btn-primary mt-5 w-full"
-              disabled={testingLlm ||
-                !llmDraft.baseUrl ||
-                !llmDraft.model ||
-                (!apiKey && !llmDraft.apiKeyRef) ||
-                (llmDraft.baseUrl.trim().toLowerCase().startsWith('http://') &&
-                  !llmDraft.allowInsecureHttp)}
-              on:click={testAndSaveLlm}
-              >{#if testingLlm}<RefreshCw
-                  size={15}
-                  class="animate-spin"
-                />正在测试{:else}<ShieldCheck size={15} />测试并保存{/if}</button
-            >
-          {:else}
-            <div
-              class="rounded-xl border p-4"
-              style="border-color: var(--danger); background: var(--danger-soft);"
-            >
-              <p class="text-sm font-semibold">没有可用的模型预设</p>
-              <p class="mt-1 text-xs leading-5 body-muted">
-                请到设置中创建一个自定义 OpenAI 兼容模型。
-              </p>
-            </div>
-            <a class="btn mt-5 w-full" href="/settings">打开模型设置 <ArrowRight size={15} /></a>
-          {/if}
-        </div>
-      </article>
-    </section>
-    <section class="mt-6 panel p-6">
-      <div class="flex items-center justify-between gap-6">
-        <div class="flex min-w-0 items-center gap-4">
-          <span
-            class="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand"
-            ><FileText size={20} /></span
-          >
-          <div class="min-w-0">
-            <p class="eyebrow">主简历</p>
-            <h3 class="section-title mt-1">
-              {$snapshot.resume
-                ? `${$snapshot.resume.name} · 版本 ${$snapshot.resume.version}`
-                : '导入或建立你的主简历'}
-            </h3>
-            <p class="mt-1 truncate text-xs body-muted">
-              {$snapshot.resume
-                ? $snapshot.resume.sourceFileName
-                : '主简历是岗位匹配、面试准备和 AI 修改的事实来源。'}
-            </p>
-          </div>
-        </div>
-        <a class="btn-primary shrink-0" href="/resume"
-          >{$snapshot.resume ? '打开主简历' : '前往导入'} <ArrowRight size={15} /></a
-        >
-      </div>
-    </section>
   {:else}
     <section
       class="dashboard-hero relative overflow-hidden rounded-[24px] border px-7 py-7 shadow-panel"
@@ -500,7 +220,11 @@
         >
           <div>
             <p class="eyebrow">优先处理</p>
-            <h3 class="section-title mt-1">{$snapshot.resume ? '与你最接近的机会' : '最近岗位'}</h3>
+            <h3 class="section-title mt-1">
+              {$snapshot.resume && topJobs.some((job) => effectiveFitScore(job.fit) !== null)
+                ? '与你最接近的机会'
+                : '最近岗位'}
+            </h3>
           </div>
           <a href="/jobs" class="flex items-center gap-1 text-xs font-semibold text-brand"
             >查看全部 <ArrowRight size={14} /></a
@@ -522,8 +246,9 @@
             {#each topJobs as job}<a
                 href={`/jobs?job=${job.id}`}
                 class="opportunity-row group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 px-5 py-4 transition"
-                >{#if $snapshot.resume}<FitScore
-                    score={job.fit?.overallScore ?? 0}
+                >{#if $snapshot.resume || job.fit}<FitScore
+                    score={$snapshot.resume ? effectiveFitScore(job.fit) : null}
+                    needsUpdate={Boolean(job.fit)}
                     size="sm"
                   />{:else}<span
                     class="grid h-11 w-11 place-items-center rounded-xl bg-brand-soft text-brand"
@@ -553,7 +278,7 @@
       <aside class="panel overflow-hidden" aria-label="工作状态">
         <div class="border-b px-5 py-4" style="border-color: var(--line);">
           <p class="eyebrow">当前状态</p>
-          <h3 class="section-title mt-1">工作台已就绪</h3>
+          <h3 class="section-title mt-1">简历与连接</h3>
         </div>
         <div class="p-5">
           <div class="rounded-xl p-4 surface-soft">
@@ -583,15 +308,19 @@
               <span class="flex items-center gap-2 body-muted"
                 ><ShieldCheck size={15} />BOSS 连接</span
               >
-              <span class="flex items-center gap-1.5 font-semibold text-success"
-                ><span class="h-1.5 w-1.5 rounded-full bg-success"></span>已就绪</span
-              >
+              {#if $snapshot.readiness.boss}
+                <span class="font-semibold text-success">已就绪</span>
+              {:else}
+                <span>搜索时登录</span>
+              {/if}
             </div>
             <div class="flex items-center justify-between gap-3">
               <span class="flex items-center gap-2 body-muted"><Bot size={15} />默认模型</span>
-              <span class="flex items-center gap-1.5 font-semibold text-success"
-                ><span class="h-1.5 w-1.5 rounded-full bg-success"></span>已验证</span
-              >
+              {#if $snapshot.readiness.ai}
+                <span class="font-semibold text-success">已验证</span>
+              {:else}
+                <span>未配置</span>
+              {/if}
             </div>
           </div>
 
@@ -625,13 +354,14 @@
   {/if}
 </div>
 
-{#if setupComplete}<JobSearchDialog
-    bind:open={searchDialogOpen}
-    bind:searchSpec
-    {scraping}
-    {scrapeTaskRunning}
-    onStart={runScrape}
-  />{/if}
+<JobSearchDialog
+  bind:open={searchDialogOpen}
+  bind:searchSpec
+  {scraping}
+  {scrapeTaskRunning}
+  bossReady={$snapshot.readiness.boss}
+  onStart={runScrape}
+/>
 {#if toast}<div
     class="fixed bottom-6 left-1/2 z-[80] -translate-x-1/2 rounded-xl bg-[#1d2824] px-4 py-3 text-sm text-white shadow-xl"
   >
@@ -639,9 +369,6 @@
   </div>{/if}
 
 <style>
-  .setup-progress-card {
-    border-color: var(--line);
-  }
   .metric-card {
     position: relative;
     overflow: hidden;
@@ -681,9 +408,6 @@
     .hero-content {
       align-items: flex-start;
       flex-direction: column;
-    }
-    .setup-grid {
-      grid-template-columns: minmax(0, 1fr);
     }
     .workspace-grid {
       grid-template-columns: minmax(0, 1fr);

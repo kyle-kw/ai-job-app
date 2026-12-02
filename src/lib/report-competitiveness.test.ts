@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mockResume } from '$lib/mock-data';
-import { buildLocalReportCompetitiveness } from '$lib/report-competitiveness';
+import { mockResume } from '#lib/mock-data';
+import { buildLocalReportCompetitiveness } from '#lib/report-competitiveness';
 
 describe('local report competitiveness', () => {
   it('distinguishes resume coverage, confirmed-fact evidence, and real gaps', () => {

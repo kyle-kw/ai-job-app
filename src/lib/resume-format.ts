@@ -1,4 +1,4 @@
-import type { ResumeEducation } from '$lib/types';
+import type { ResumeEducation } from '#lib/types';
 
 export function formatDateRange(startDate?: string, endDate?: string): string {
   const start = (startDate ?? '').trim().replace(/^[-–—\s]+|[-–—\s]+$/g, '');

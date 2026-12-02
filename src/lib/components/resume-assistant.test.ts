@@ -1,13 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mockJobs, mockResume } from '$lib/mock-data';
-import { backend } from '$lib/services/backend';
+import { mockJobs, mockResume } from '#lib/mock-data';
+import { backend } from '#lib/services/backend';
 import type {
   ResumeChatProposal,
   ResumeCommitResult,
   ResumeVersionDetail,
   ResumeVersionSummary
-} from '$lib/types';
+} from '#lib/types';
 import ResumeChatDialog from './ResumeChatDialog.svelte';
 import ResumeVersionDrawer from './ResumeVersionDrawer.svelte';
 

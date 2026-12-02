@@ -1,4 +1,4 @@
-import type { AiProviderConfig } from '$lib/types';
+import type { AiProviderConfig } from '#lib/types';
 
 export function availableProviderConfigs(
   providers: AiProviderConfig[],

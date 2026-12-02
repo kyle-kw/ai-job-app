@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mockSnapshot } from '$lib/mock-data';
-import { shouldReloadAfterClear } from '$lib/clear-data';
-import { snapshot } from '$lib/stores/app';
+import { mockSnapshot } from '#lib/mock-data';
+import { shouldReloadAfterClear } from '#lib/clear-data';
+import { snapshot } from '#lib/stores/app';
 import PrivacyGate from './PrivacyGate.svelte';
 
 const mocks = vi.hoisted(() => ({ downloadAndInstallUpdate: vi.fn() }));
-vi.mock('$lib/services/backend', () => ({
+vi.mock('#lib/services/backend', () => ({
   backend: { downloadAndInstallUpdate: mocks.downloadAndInstallUpdate }
 }));
 

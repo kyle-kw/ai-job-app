@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Activity, PanelRightOpen } from 'lucide-svelte';
-  import { page } from '$app/stores';
-  import { runningTasks } from '$lib/stores/app';
+  import { page } from '$app/state';
+  import { runningTasks } from '#lib/stores/app';
 
-  export let onTasks: () => void;
+  let { onTasks }: { onTasks: () => void } = $props();
   const titles: Record<string, { title: string; subtitle: string }> = {
     '/': { title: '首页', subtitle: '求职进展、优先机会与快捷入口' },
     '/jobs': { title: '岗位库', subtitle: '抓取、筛选并理解每一个机会' },
@@ -11,7 +11,7 @@
     '/resume': { title: '我的简历', subtitle: '维护一份可信、可复用的职业事实库' },
     '/settings': { title: '设置', subtitle: '管理外观、连接、默认模型与高级能力' }
   };
-  $: current = titles[$page.url.pathname] ?? titles['/'];
+  const current = $derived(titles[page.url.pathname] ?? titles['/']);
 </script>
 
 <header
@@ -25,7 +25,7 @@
   <div class="flex items-center gap-2">
     <button
       class="task-button flex h-10 items-center gap-2 rounded-xl border px-3 text-sm font-medium transition"
-      on:click={onTasks}
+      onclick={onTasks}
       aria-label="打开任务中心"
     >
       {#if $runningTasks.length > 0}

@@ -2,21 +2,21 @@ import { type UnlistenFn } from '@tauri-apps/api/event';
 
 import packageMetadata from '../../../package.json';
 
-import { mockJobs, mockResume, mockSnapshot } from '$lib/mock-data';
+import { mockJobs, mockResume, mockSnapshot } from '#lib/mock-data';
 
-import { deterministicFit } from '$lib/fit';
+import { deterministicFit } from '#lib/fit';
 
-import { filterJobs, sortJobs } from '$lib/job-filters';
+import { filterJobs, sortJobs } from '#lib/job-filters';
 
-import { buildClientJobDataReport, buildScrapeSampleSummary } from '$lib/report';
+import { buildClientJobDataReport, buildScrapeSampleSummary } from '#lib/report';
 
-import { buildLocalReportCompetitiveness } from '$lib/report-competitiveness';
+import { buildLocalReportCompetitiveness } from '#lib/report-competitiveness';
 
-import { flattenProfessionalSkills, suggestedProfessionalSkillGroups } from '$lib/resume-templates';
+import { flattenProfessionalSkills, suggestedProfessionalSkillGroups } from '#lib/resume-templates';
 
-import { applyResumeRebase, buildResumeRebasePreview } from '$lib/resume-rebase';
+import { applyResumeRebase, buildResumeRebasePreview } from '#lib/resume-rebase';
 
-import { buildLocalResumeCoverage, summarizeCoverage } from '$lib/resume-coverage';
+import { buildLocalResumeCoverage, summarizeCoverage } from '#lib/resume-coverage';
 
 import type {
   AiProviderConfig,
@@ -30,9 +30,12 @@ import type {
   ClearDataScope,
   DeleteJobsResult,
   FitAnalysisResult,
+  FitBatchRetryResult,
   ImportResumePayload,
   InterviewPreparationState,
   Job,
+  JobApplication,
+  JobApplicationStatus,
   JobFilterOptions,
   JobOption,
   JobPage,
@@ -66,7 +69,7 @@ import type {
   TaskKind,
   TaskRun,
   UpdateEvent
-} from '$lib/types';
+} from '#lib/types';
 
 import type { Backend } from './backend-contract';
 
@@ -142,6 +145,7 @@ export function resetBrowserMockState() {
   mockListeners.clear();
   mockState = structuredClone(mockSnapshot);
   mockJobsState = structuredClone(mockJobs);
+  initializeMockFits();
   mockKeywordJobs['ai-agent'] = ['job-1', 'job-2', 'job-3', 'job-5'];
   mockKeywordJobs['data-analysis'] = ['job-3', 'job-4'];
   mockPreparationState = initialMockPreparationState();
@@ -178,7 +182,7 @@ function advanceMockTask(
     progress: number;
     message: string;
   }>,
-  done?: () => void
+  done?: (task: TaskRun) => void
 ) {
   emitMock(task);
   steps.forEach((step, index) => {
@@ -193,7 +197,7 @@ function advanceMockTask(
           updatedAt: new Date().toISOString(),
           logs: [...task.logs, `[${new Date().toLocaleTimeString()}] ${step.message}`]
         };
-        if (index === steps.length - 1) done?.();
+        if (index === steps.length - 1) done?.(task);
         emitMock(task);
       },
       450 + index * 650
@@ -202,15 +206,59 @@ function advanceMockTask(
   });
 }
 
+function mockFitKey(job: Job) {
+  const resume = mockState.resume;
+  const provider = mockState.providers.find((item) => item.isDefault && item.verified);
+  return JSON.stringify({
+    job: [
+      job.id,
+      job.title,
+      job.salary,
+      job.location,
+      job.experience,
+      job.degree,
+      job.companyScale,
+      job.industry,
+      job.skills,
+      job.description,
+      job.structuredDetails?.requirements
+    ],
+    resume: resume && [resume.id, resume.version, resume.preferences],
+    provider: provider && [provider.id, provider.baseUrl, provider.model]
+  });
+}
+
+function initializeMockFits() {
+  for (const job of mockJobsState) {
+    if (job.fit) job.fit = { ...job.fit, inputHash: mockFitKey(job), cacheStatus: 'fresh' };
+  }
+}
+
+function scoredMockJob(job: Job): Job {
+  return job.fit
+    ? {
+        ...job,
+        fit: {
+          ...job.fit,
+          cacheStatus: mockState.resume && job.fit.inputHash === mockFitKey(job) ? 'fresh' : 'stale'
+        }
+      }
+    : job;
+}
+
+function queryMockJobs(query: JobQuery) {
+  const scoped = query.keywordKeys?.length ? mockJobsForKeywords(query.keywordKeys) : mockJobsState;
+  return sortJobs(filterJobs(scoped.map(scoredMockJob), query), query.sort);
+}
+
+initializeMockFits();
+
 export const browserBackend = {
   async bootstrap(): Promise<BootstrapSnapshot> {
     return structuredClone(mockState);
   },
   async listJobsPage(query: JobQuery): Promise<JobPage> {
-    const scoped = query.keywordKeys?.length
-      ? mockJobsForKeywords(query.keywordKeys)
-      : mockJobsState;
-    const filtered = sortJobs(filterJobs(scoped, query), query.sort);
+    const filtered = queryMockJobs(query);
     const offset = Number(query.cursor || 0);
     const items = filtered.slice(offset, offset + 50);
     return {
@@ -266,7 +314,17 @@ export const browserBackend = {
   async getJob(jobId: string): Promise<Job> {
     const job = mockJobsState.find((item) => item.id === jobId);
     if (!job) throw new Error('岗位不存在。');
-    return structuredClone(job);
+    return structuredClone(scoredMockJob(job));
+  },
+  async setJobApplication(
+    jobId: string,
+    status: JobApplicationStatus,
+    note: string
+  ): Promise<JobApplication> {
+    const job = mockJobsState.find((item) => item.id === jobId);
+    if (!job) throw new Error('岗位不存在或已被删除。');
+    job.application = { status, note, updatedAt: new Date().toISOString() };
+    return structuredClone(job.application);
   },
   async deleteJob(jobId: string): Promise<DeleteJobsResult> {
     const before = mockJobsState.length;
@@ -611,6 +669,9 @@ export const browserBackend = {
       stale: Boolean(mockState.resume && mockState.resume.version > variant.baseResumeVersion)
     };
   },
+  async getResumeVariantForJob(jobId: string): Promise<ResumeVariantSummary | null> {
+    return (await this.listResumeVariants()).find((variant) => variant.jobId === jobId) ?? null;
+  },
   async createResumeVariant(
     jobId: string,
     expectedResumeVersion: number
@@ -798,11 +859,11 @@ export const browserBackend = {
     const job = mockJobsState.find((item) => item.id === jobId);
     if (!job) throw new Error('岗位不存在');
     if (!mockState.resume) throw new Error('请先导入主简历');
-    const cacheHit = !force && job.fit?.cacheStatus === 'fresh';
+    const cacheHit = !force && scoredMockJob(job).fit?.cacheStatus === 'fresh';
     if (!cacheHit) {
       job.fit = {
         ...deterministicFit(job, mockState.resume),
-        inputHash: `mock-${job.id}-${mockState.resume.version}`,
+        inputHash: mockFitKey(job),
         analysisSource: mockState.readiness.ai ? 'llm' : 'local',
         fallbackReason: mockState.readiness.ai ? null : 'provider_missing',
         cacheStatus: 'fresh'
@@ -817,34 +878,78 @@ export const browserBackend = {
   },
   async startFitBatch(jobIds: string[]): Promise<string> {
     if (!mockState.resume) throw new Error('请先导入主简历');
-    const task = createMockTask('fit', `批量分析 ${jobIds.length} 个岗位`);
+    if (
+      mockState.tasks.some(
+        (task) => task.kind === 'fit' && ['queued', 'running'].includes(task.state)
+      )
+    ) {
+      throw new Error('已有批量匹配任务正在排队或运行。');
+    }
+    const ids = [...new Set(jobIds)];
+    if (!ids.length) throw new Error('当前筛选结果中没有可分析岗位。');
+    const task = createMockTask('fit', '批量分析 ' + ids.length + ' 个岗位');
     advanceMockTask(
       task,
       [
         { progress: 10, message: '正在准备匹配上下文' },
         { progress: 60, message: '正在分析当前筛选结果' },
-        { progress: 100, message: `完成：AI 0，本地基础 ${jobIds.length}，缓存跳过 0，失败 0` }
+        { progress: 100, message: '分析结束' }
       ],
-      () => {
-        mockJobsState = mockJobsState.map((job) =>
-          jobIds.includes(job.id)
-            ? {
-                ...job,
-                fit: {
-                  ...deterministicFit(job, mockState.resume!),
-                  inputHash: `mock-${job.id}-${mockState.resume!.version}`,
-                  analysisSource: mockState.readiness.ai ? 'llm' : 'local',
-                  cacheStatus: 'fresh'
-                }
-              }
-            : job
-        );
+      (completed) => {
+        const outcome: NonNullable<TaskRun['fitBatchResult']> = {
+          ai: 0,
+          local: 0,
+          cached: 0,
+          failures: []
+        };
+        const resume = mockState.resume;
+        for (const id of ids) {
+          const job = mockJobsState.find((item) => item.id === id);
+          if (!job || !resume) {
+            outcome.failures.push({
+              jobId: id,
+              reason: job ? '主简历暂不可用。' : '岗位已删除或不存在。'
+            });
+          } else if (scoredMockJob(job).fit?.cacheStatus === 'fresh') {
+            outcome.cached += 1;
+          } else {
+            const isAi = mockState.readiness.ai;
+            job.fit = {
+              ...deterministicFit(job, resume),
+              inputHash: mockFitKey(job),
+              analysisSource: isAi ? 'llm' : 'local',
+              cacheStatus: 'fresh'
+            };
+            if (isAi) outcome.ai += 1;
+            else outcome.local += 1;
+          }
+        }
+        completed.fitBatchResult = outcome;
+        if (outcome.failures.length === ids.length) completed.state = 'failed';
+        completed.message = [
+          'AI ' + outcome.ai,
+          '本地基础 ' + outcome.local,
+          '缓存跳过 ' + outcome.cached,
+          '失败 ' + outcome.failures.length
+        ].join(' · ');
       }
     );
     return task.id;
   },
   async startFitBatchForQuery(query: JobQuery): Promise<string> {
-    return this.startFitBatch(filterJobs(mockJobsState, query).map((job) => job.id));
+    return this.startFitBatch(queryMockJobs(query).map((job) => job.id));
+  },
+  async retryFitBatch(taskId: string): Promise<FitBatchRetryResult> {
+    const task = mockState.tasks.find((item) => item.id === taskId && item.kind === 'fit');
+    const failures = task?.fitBatchResult?.failures;
+    if (!failures?.length) throw new Error('该任务没有可重试的失败项。');
+    const ids = failures
+      .map(({ jobId }) => jobId)
+      .filter((id) => mockJobsState.some((job) => job.id === id));
+    return {
+      taskId: ids.length ? await this.startFitBatch(ids) : null,
+      skipped: failures.length - ids.length
+    };
   },
   async openJobSource(jobId: string): Promise<void> {
     const job = mockJobsState.find((item) => item.id === jobId);

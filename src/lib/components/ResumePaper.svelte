@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { ResumeColorTheme, ResumeProfile } from '$lib/types';
-  import type { ResumeSectionKey, ResumeTemplateSample } from '$lib/resume-templates';
-  import { formatDateRange } from '$lib/resume-format';
+  import type { ResumeColorTheme, ResumeProfile } from '#lib/types';
+  import type { ResumeSectionKey, ResumeTemplateSample } from '#lib/resume-templates';
+  import { formatDateRange } from '#lib/resume-format';
   import ResumeKeywordText from './ResumeKeywordText.svelte';
 
   export let resume: ResumeProfile | ResumeTemplateSample;

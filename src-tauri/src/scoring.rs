@@ -293,6 +293,7 @@ mod tests {
             greeting: None,
             patches: vec![],
             structured_details: None,
+            application: None,
         };
         let resume = ResumeProfile {
             id: "r".into(),
@@ -352,6 +353,7 @@ mod tests {
             greeting: None,
             patches: vec![],
             structured_details: None,
+            application: None,
         };
         let mut resume = ResumeProfile {
             id: "r".into(),

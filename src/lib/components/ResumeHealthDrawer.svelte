@@ -1,8 +1,8 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { AlertCircle, CheckCircle2, Lightbulb, Sparkles, TriangleAlert, X } from 'lucide-svelte';
-  import { modalFocus } from '$lib/modal-focus';
-  import type { ResumeHealthIssue, ResumeHealthReport } from '$lib/types';
+  import { modalFocus } from '#lib/modal-focus';
+  import type { ResumeHealthIssue, ResumeHealthReport } from '#lib/types';
 
   export let open = false;
   export let report: ResumeHealthReport;

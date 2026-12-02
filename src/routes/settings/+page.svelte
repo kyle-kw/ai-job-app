@@ -27,16 +27,16 @@
     Trash2,
     XCircle
   } from 'lucide-svelte';
-  import { backend } from '$lib/services/backend';
-  import BossSetupCard from '$lib/components/BossSetupCard.svelte';
-  import ClearDataDialog from '$lib/components/ClearDataDialog.svelte';
-  import { formatLocalDateTime } from '$lib/date-time';
-  import { availableProviderConfigs } from '$lib/provider-policy';
-  import { shouldReloadAfterClear } from '$lib/clear-data';
-  import { clearJobsBrowseSnapshot } from '$lib/jobs-browse-cache';
-  import { checkForUpdate, updateCheckError, updateChecking } from '$lib/stores/distribution';
-  import { refresh, saveSettings, snapshot } from '$lib/stores/app';
-  import { APP_THEMES, applyAppTheme, systemPrefersDark } from '$lib/theme';
+  import { backend } from '#lib/services/backend';
+  import BossSetupCard from '#lib/components/BossSetupCard.svelte';
+  import ClearDataDialog from '#lib/components/ClearDataDialog.svelte';
+  import { formatLocalDateTime } from '#lib/date-time';
+  import { availableProviderConfigs } from '#lib/provider-policy';
+  import { shouldReloadAfterClear } from '#lib/clear-data';
+  import { clearJobsBrowseSnapshot } from '#lib/jobs-browse-cache';
+  import { checkForUpdate, updateCheckError, updateChecking } from '#lib/stores/distribution';
+  import { refresh, saveSettings, snapshot } from '#lib/stores/app';
+  import { APP_THEMES, applyAppTheme, systemPrefersDark } from '#lib/theme';
   import type {
     AiProviderConfig,
     AppInfo,
@@ -46,7 +46,7 @@
     ClearDataResult,
     ClearDataScope,
     ProviderTestResult
-  } from '$lib/types';
+  } from '#lib/types';
 
   let selectedId = '';
   let draft: AiProviderConfig | null = null;

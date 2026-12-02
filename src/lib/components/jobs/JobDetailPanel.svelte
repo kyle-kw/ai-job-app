@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { recordJobsDetailScrollTop } from '$lib/jobs-browse-cache';
+  import { recordJobsDetailScrollTop } from '#lib/jobs-browse-cache';
 
   function trackDetailScroll(node: HTMLElement) {
     recordJobsDetailScrollTop(node.scrollTop);

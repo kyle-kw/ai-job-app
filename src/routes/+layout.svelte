@@ -1,16 +1,16 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
-  import Sidebar from '$lib/components/Sidebar.svelte';
-  import Topbar from '$lib/components/Topbar.svelte';
-  import TaskDrawer from '$lib/components/TaskDrawer.svelte';
-  import PrivacyGate from '$lib/components/PrivacyGate.svelte';
-  import UpdateDialog from '$lib/components/UpdateDialog.svelte';
-  import { backend } from '$lib/services/backend';
-  import { appError, initialize, loading, refresh, saveSettings, snapshot } from '$lib/stores/app';
-  import { availableUpdate, checkForUpdate } from '$lib/stores/distribution';
-  import { applyAppTheme } from '$lib/theme';
-  import { shouldStartAutomaticUpdateCheck } from '$lib/update-policy';
+  import Sidebar from '#lib/components/Sidebar.svelte';
+  import Topbar from '#lib/components/Topbar.svelte';
+  import TaskDrawer from '#lib/components/TaskDrawer.svelte';
+  import PrivacyGate from '#lib/components/PrivacyGate.svelte';
+  import UpdateDialog from '#lib/components/UpdateDialog.svelte';
+  import { backend } from '#lib/services/backend';
+  import { appError, initialize, loading, refresh, saveSettings, snapshot } from '#lib/stores/app';
+  import { availableUpdate, checkForUpdate } from '#lib/stores/distribution';
+  import { applyAppTheme } from '#lib/theme';
+  import { shouldStartAutomaticUpdateCheck } from '#lib/update-policy';
 
   let taskDrawerOpen = false;
   let acceptingPrivacy = false;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { backend } from '$lib/services/backend';
+import { backend } from '#lib/services/backend';
 
 afterEach(() => {
   vi.restoreAllMocks();

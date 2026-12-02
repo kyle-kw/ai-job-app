@@ -1,15 +1,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { replaceState } from '$app/navigation';
-import { mockJobs } from '$lib/mock-data';
-import { buildClientJobDataReport } from '$lib/report';
-import { backend } from '$lib/services/backend';
+import { mockJobs } from '#lib/mock-data';
+import { buildClientJobDataReport } from '#lib/report';
+import { backend } from '#lib/services/backend';
 import type {
   InterviewPreparationState,
   JobDataReport,
   RenderResult,
   ReportCompetitivenessState
-} from '$lib/types';
+} from '#lib/types';
 import ReportPage from './+page.svelte';
 
 const navigationMocks = vi.hoisted(() => ({
@@ -20,7 +20,7 @@ const navigationMocks = vi.hoisted(() => ({
 vi.mock('$app/navigation', () => ({ replaceState: navigationMocks.replaceState }));
 
 const exportFileMocks = vi.hoisted(() => ({ choosePath: vi.fn<() => Promise<string | null>>() }));
-vi.mock('$lib/export-file', () => ({
+vi.mock('#lib/export-file', () => ({
   chooseLocalExportPath: exportFileMocks.choosePath,
   localExportStamp: () => '20260713_120000'
 }));

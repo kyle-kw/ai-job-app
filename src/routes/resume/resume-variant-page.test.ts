@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { backend } from '$lib/services/backend';
-import { mockJobs, mockSnapshot } from '$lib/mock-data';
-import { snapshot } from '$lib/stores/app';
-import type { ResumeVariantDetail } from '$lib/types';
+import { backend } from '#lib/services/backend';
+import { mockJobs, mockSnapshot } from '#lib/mock-data';
+import { snapshot } from '#lib/stores/app';
+import type { ResumeVariantDetail } from '#lib/types';
 import ResumePage from './+page.svelte';
 
 afterEach(() => {

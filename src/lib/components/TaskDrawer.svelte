@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    AlertCircle,
     CheckCircle2,
     ChevronDown,
     ChevronRight,
@@ -9,22 +10,53 @@
     X,
     XCircle
   } from 'lucide-svelte';
-  import { completedTasks, runningTasks, snapshot } from '$lib/stores/app';
+  import { completedTasks, refresh, runningTasks, snapshot } from '#lib/stores/app';
   import AdvancedLog from './AdvancedLog.svelte';
-  import { modalFocus } from '$lib/modal-focus';
-  import type { TaskRun } from '$lib/types';
+  import { backend } from '#lib/services/backend';
+  import { modalFocus } from '#lib/modal-focus';
+  import type { TaskRun } from '#lib/types';
 
   export let open = false;
   let expanded: string | null = null;
+  let retrying = '';
+  let retryFeedback: { taskId: string; text: string } | null = null;
+  $: fitRunning = $runningTasks.some((task) => task.kind === 'fit');
+
+  function partial(task: TaskRun) {
+    return task.state === 'completed' && Boolean(task.fitBatchResult?.failures.length);
+  }
+
+  async function retryFit(taskId: string) {
+    if (fitRunning || retrying) return;
+    retrying = taskId;
+    retryFeedback = null;
+    try {
+      const result = await backend.retryFitBatch(taskId);
+      retryFeedback = {
+        taskId,
+        text: [
+          result.taskId ? '已启动失败项重试。' : '没有剩余岗位可重试。',
+          result.skipped ? '已跳过 ' + result.skipped + ' 个已删除岗位。' : ''
+        ].join('')
+      };
+      if (result.taskId) await refresh();
+    } catch (error) {
+      retryFeedback = { taskId, text: error instanceof Error ? error.message : String(error) };
+    } finally {
+      retrying = '';
+    }
+  }
 
   const iconFor = (task: TaskRun) =>
-    task.state === 'completed'
-      ? CheckCircle2
-      : task.state === 'failed'
-        ? XCircle
-        : task.state === 'running'
-          ? CircleDashed
-          : Clock3;
+    partial(task)
+      ? AlertCircle
+      : task.state === 'completed'
+        ? CheckCircle2
+        : task.state === 'failed'
+          ? XCircle
+          : task.state === 'running'
+            ? CircleDashed
+            : Clock3;
   const labelFor = (task: TaskRun) =>
     ({
       scrape: '岗位抓取',
@@ -126,11 +158,19 @@
                   on:click={() => (expanded = expanded === task.id ? null : task.id)}
                 >
                   <span
-                    style={`color:${task.state === 'failed' ? 'var(--danger)' : 'var(--success)'}`}
+                    style={`color:${task.state === 'failed' ? 'var(--danger)' : partial(task) ? 'var(--warning)' : 'var(--success)'}`}
                     ><svelte:component this={iconFor(task)} size={17} /></span
                   >
                   <div class="min-w-0 flex-1">
                     <p class="truncate text-sm font-medium">{task.title}</p>
+                    {#if partial(task) || task.state === 'failed'}
+                      <span
+                        class="text-[11px] font-semibold"
+                        class:text-warning={partial(task)}
+                        class:text-danger={task.state === 'failed'}
+                        >{partial(task) ? '部分完成' : '失败'}</span
+                      >
+                    {/if}
                     <p class="mt-0.5 text-[11px] body-muted">{labelFor(task)} · {task.message}</p>
                   </div>
                   {#if expanded === task.id}<ChevronDown
@@ -140,6 +180,32 @@
                 </button>
                 {#if expanded === task.id}
                   <div class="border-t p-3" style="border-color: var(--line);">
+                    {#if task.fitBatchResult?.failures.length}
+                      <div class="mb-3 space-y-2">
+                        <p class="text-xs font-semibold">失败岗位</p>
+                        <ul class="max-h-44 space-y-1 overflow-auto text-xs body-muted">
+                          {#each task.fitBatchResult.failures as failure, index (failure.jobId)}
+                            <li>
+                              <a
+                                class="font-semibold text-brand"
+                                href={'/jobs?job=' + encodeURIComponent(failure.jobId)}
+                                on:click={() => (open = false)}>岗位 {index + 1}</a
+                              >
+                              · {failure.reason}
+                            </li>
+                          {/each}
+                        </ul>
+                        <button
+                          class="btn h-8 text-xs"
+                          disabled={fitRunning || Boolean(retrying)}
+                          on:click={() => void retryFit(task.id)}
+                          >{retrying === task.id ? '正在启动…' : '仅重试失败项'}</button
+                        >
+                        {#if retryFeedback?.taskId === task.id}
+                          <p role="status" class="text-xs body-muted">{retryFeedback.text}</p>
+                        {/if}
+                      </div>
+                    {/if}
                     {#if $snapshot.settings.advancedMode}
                       <div class="mb-2 flex items-center gap-2 text-xs font-semibold">
                         <TerminalSquare size={14} />运行日志

@@ -1,7 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { page } from '$app/stores';
+  import { toStore } from 'svelte/store';
+  import { beforeNavigate, goto, replaceState } from '$app/navigation';
+  import { page } from '$app/state';
   import { downloadDir, join } from '@tauri-apps/api/path';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { save as saveDialog } from '@tauri-apps/plugin-dialog';
   import {
     ArrowDown,
@@ -22,33 +25,33 @@
     UserRound,
     WandSparkles
   } from 'lucide-svelte';
-  import ResumeChatDialog from '$lib/components/ResumeChatDialog.svelte';
-  import ResumeCoveragePanel from '$lib/components/ResumeCoveragePanel.svelte';
-  import ResumeDeleteDialog from '$lib/components/ResumeDeleteDialog.svelte';
-  import ResumeFactsEditor from '$lib/components/ResumeFactsEditor.svelte';
-  import ResumeHealthDrawer from '$lib/components/ResumeHealthDrawer.svelte';
-  import ResumePaper from '$lib/components/ResumePaper.svelte';
-  import ResumeRebaseDialog from '$lib/components/ResumeRebaseDialog.svelte';
-  import ResumeVersionDrawer from '$lib/components/ResumeVersionDrawer.svelte';
-  import ResumeEducationSection from '$lib/components/resume/ResumeEducationSection.svelte';
-  import ResumeExperienceSection from '$lib/components/resume/ResumeExperienceSection.svelte';
-  import ResumeExportPanel from '$lib/components/resume/ResumeExportPanel.svelte';
-  import ResumeIdentitySection from '$lib/components/resume/ResumeIdentitySection.svelte';
-  import ResumeSkillsSection from '$lib/components/resume/ResumeSkillsSection.svelte';
-  import { backend } from '$lib/services/backend';
+  import ResumeChatDialog from '#lib/components/ResumeChatDialog.svelte';
+  import ResumeCoveragePanel from '#lib/components/ResumeCoveragePanel.svelte';
+  import ResumeDeleteDialog from '#lib/components/ResumeDeleteDialog.svelte';
+  import ResumeFactsEditor from '#lib/components/ResumeFactsEditor.svelte';
+  import ResumeHealthDrawer from '#lib/components/ResumeHealthDrawer.svelte';
+  import ResumePaper from '#lib/components/ResumePaper.svelte';
+  import ResumeRebaseDialog from '#lib/components/ResumeRebaseDialog.svelte';
+  import ResumeVersionDrawer from '#lib/components/ResumeVersionDrawer.svelte';
+  import ResumeEducationSection from '#lib/components/resume/ResumeEducationSection.svelte';
+  import ResumeExperienceSection from '#lib/components/resume/ResumeExperienceSection.svelte';
+  import ResumeExportPanel from '#lib/components/resume/ResumeExportPanel.svelte';
+  import ResumeIdentitySection from '#lib/components/resume/ResumeIdentitySection.svelte';
+  import ResumeSkillsSection from '#lib/components/resume/ResumeSkillsSection.svelte';
+  import { backend } from '#lib/services/backend';
   import {
     RESUME_TEMPLATES,
     resumeTemplate,
     suggestedProfessionalSkillGroups
-  } from '$lib/resume-templates';
-  import { safeResumeFileName } from '$lib/resume-format';
-  import { readResumeAsBase64 } from '$lib/resume-import';
-  import { modalFocus } from '$lib/modal-focus';
-  import { moveItem, removeAt } from '$lib/list-order';
-  import { analyzeResumeHealth } from '$lib/resume-health';
-  import { buildLocalResumeCoverage, coverageHighlightKeywords } from '$lib/resume-coverage';
-  import type { ResumeTemplateDefinition } from '$lib/resume-templates';
-  import { importResume, refresh, savePreferences, snapshot } from '$lib/stores/app';
+  } from '#lib/resume-templates';
+  import { safeResumeFileName } from '#lib/resume-format';
+  import { readResumeAsBase64 } from '#lib/resume-import';
+  import { modalFocus } from '#lib/modal-focus';
+  import { moveItem, removeAt } from '#lib/list-order';
+  import { analyzeResumeHealth } from '#lib/resume-health';
+  import { buildLocalResumeCoverage, coverageHighlightKeywords } from '#lib/resume-coverage';
+  import type { ResumeTemplateDefinition } from '#lib/resume-templates';
+  import { importResume, refresh, savePreferences, snapshot } from '#lib/stores/app';
   import type {
     Job,
     JobOption,
@@ -66,7 +69,7 @@
     ResumeVariantCommitResult,
     ResumeVariantDetail,
     ResumeVariantSummary
-  } from '$lib/types';
+  } from '#lib/types';
 
   let resumeMode: 'master' | 'variant' = 'master';
   let activeSection: 'content' | 'preferences' | 'facts' | 'coverage' = 'content';
@@ -87,6 +90,20 @@
   let rebaseLoading = false;
   let rebaseDialogOpen = false;
   let saving = false;
+  let pendingLeave: (() => void | Promise<void>) | null = null;
+  let replayNavigation = false;
+  let routeMounted = false;
+  let handledVariantLink = '';
+  let replacementVariantLink: string | null = null;
+  let variantLoadId = 0;
+  const pageUrl = toStore(() => page.shallow?.url ?? page.url);
+  $: variantLink = $pageUrl?.searchParams.get('variantId') ?? '';
+  $: if (routeMounted && variantLink !== handledVariantLink) {
+    handledVariantLink = variantLink;
+    if (variantLink === replacementVariantLink) replacementVariantLink = null;
+    else if (variantLink) void changeResumeMode('variant', variantLink);
+    else void changeResumeMode('master');
+  }
   let importing = false;
   let rendering = false;
   let templateCreating = '';
@@ -178,15 +195,14 @@
       incoming.id === baselineResume.id &&
       incoming.version > baselineResume.version
     );
-    if (isNewResume || (isNewVersion && !hasUnsavedChanges)) adoptResume(incoming);
-    else if (isNewVersion && hasUnsavedChanges) pendingExternalResume = structuredClone(incoming);
+    if ((isNewResume || isNewVersion) && !hasUnsavedChanges) adoptResume(incoming);
+    else if (isNewResume || isNewVersion) pendingExternalResume = structuredClone(incoming);
   }
   $: aiReady = Boolean(
     $snapshot.readiness.ai &&
     $snapshot.providers.some((provider) => provider.isDefault && provider.verified)
   );
   $: previewSections = draft ? resumeTemplate(draft.templateId).sectionOrder : [];
-  $: activeTargetLabel = resumeMode === 'master' ? '主简历' : (activeVariant?.name ?? '岗位版本');
   $: if (
     resumeMode === 'variant' &&
     activeVariant?.jobId &&
@@ -249,10 +265,15 @@
 
   async function loadVariants(preferredId?: string) {
     try {
-      variants = await backend.listResumeVariants();
-      const id = preferredId ?? activeVariant?.id ?? variants[0]?.id;
-      if (id) adoptVariant(await backend.getResumeVariant(id));
-      else {
+      const requestId = ++variantLoadId;
+      const list = await backend.listResumeVariants();
+      if (requestId !== variantLoadId || resumeMode !== 'variant') return;
+      variants = list;
+      const id = preferredId ?? activeVariant?.id ?? list[0]?.id;
+      if (id) {
+        const variant = await backend.getResumeVariant(id);
+        if (requestId === variantLoadId && resumeMode === 'variant') adoptVariant(variant);
+      } else {
         activeVariant = null;
         draft = null;
         baselineResume = null;
@@ -280,20 +301,91 @@
     }
   }
 
-  async function switchResumeMode(mode: 'master' | 'variant') {
-    if (mode === resumeMode) return;
-    if (hasUnsavedChanges) {
-      const shouldSave = window.confirm(
-        `当前${activeTargetLabel}有未保存修改。点击“确定”先保存，点击“取消”可选择放弃。`
-      );
-      if (shouldSave) {
-        if (!(await save())) return;
-      } else if (!window.confirm('放弃当前未保存修改并切换？')) return;
+  function requestLeave(action: () => void | Promise<void>) {
+    if (pendingLeave) return;
+    if (hasUnsavedChanges || saving) pendingLeave = action;
+    else void action();
+  }
+
+  async function finishLeave(saveFirst: boolean) {
+    if (saving || !pendingLeave) return;
+    const action = pendingLeave;
+    if (saveFirst && hasUnsavedChanges && !(await save())) {
+      pendingLeave = null;
+      return;
     }
+    pendingLeave = null;
+    try {
+      await action();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  beforeNavigate((navigation) => {
+    if (replayNavigation) {
+      replayNavigation = false;
+      return;
+    }
+    if (!hasUnsavedChanges && !saving) return;
+    if (navigation.willUnload) {
+      navigation.cancel();
+      return;
+    }
+    const destination = navigation.to?.url;
+    if (
+      !destination ||
+      (destination.pathname === '/resume' &&
+        destination.searchParams.get('variantId') === $pageUrl?.searchParams.get('variantId'))
+    )
+      return;
+    navigation.cancel();
+    requestLeave(async () => {
+      replayNavigation = true;
+      if (navigation.type === 'popstate') {
+        history.go(navigation.delta);
+      } else {
+        try {
+          await goto(destination);
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : String(error));
+        } finally {
+          replayNavigation = false;
+        }
+      }
+    });
+  });
+
+  async function updateVariantLink(id: string) {
+    const current = $pageUrl;
+    if (!current?.searchParams.has('variantId')) return;
+    const url = new URL(current.href);
+    if (id) url.searchParams.set('variantId', id);
+    else url.searchParams.delete('variantId');
+    if (current.searchParams.get('variantId') === id) return;
+    replacementVariantLink = id;
+    try {
+      await replaceState(url, page.state);
+    } catch (error) {
+      replacementVariantLink = null;
+      showToast(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function switchResumeMode(mode: 'master' | 'variant') {
+    if (mode === resumeMode) return;
+    requestLeave(async () => {
+      await changeResumeMode(mode);
+      await updateVariantLink(mode === 'master' ? '' : (activeVariant?.id ?? ''));
+    });
+  }
+
+  async function changeResumeMode(mode: 'master' | 'variant', variantId?: string) {
     resumeMode = mode;
     activeSection = 'content';
     healthAssistantPrompt = '';
     if (mode === 'master') {
+      variantLoadId += 1;
       activeVariant = null;
       if ($snapshot.resume) adoptResume($snapshot.resume);
       else {
@@ -301,31 +393,43 @@
         baselineResume = null;
       }
     } else {
-      await Promise.all([loadVariants(), loadVariantJobs()]);
+      activeVariant = null;
+      draft = null;
+      baselineResume = null;
+      await Promise.all([loadVariants(variantId), loadVariantJobs()]);
     }
   }
 
-  async function selectVariant(id: string) {
+  function selectVariant(select: HTMLSelectElement) {
+    const id = select.value;
     if (!id || id === activeVariant?.id) return;
-    if (hasUnsavedChanges && !window.confirm('放弃当前岗位版本的未保存修改并切换？')) return;
-    try {
-      adoptVariant(await backend.getResumeVariant(id));
-      activeSection = 'content';
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
-    }
+    select.value = activeVariant?.id ?? '';
+    requestLeave(async () => {
+      try {
+        const requestId = ++variantLoadId;
+        const variant = await backend.getResumeVariant(id);
+        if (requestId !== variantLoadId || resumeMode !== 'variant') return;
+        adoptVariant(variant);
+        await updateVariantLink(id);
+        activeSection = 'content';
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : String(error));
+      }
+    });
   }
 
-  async function startVariantCreation() {
-    if (hasUnsavedChanges && !window.confirm('放弃当前岗位版本的未保存修改并创建其他岗位版本？'))
-      return;
-    activeVariant = null;
-    draft = null;
-    baselineResume = null;
-    selectedVariantJobId = '';
-    jobQuery = '';
-    activeSection = 'content';
-    await loadVariantJobs();
+  function startVariantCreation() {
+    requestLeave(async () => {
+      variantLoadId += 1;
+      await updateVariantLink('');
+      activeVariant = null;
+      draft = null;
+      baselineResume = null;
+      selectedVariantJobId = '';
+      jobQuery = '';
+      activeSection = 'content';
+      await loadVariantJobs();
+    });
   }
 
   async function createVariant() {
@@ -347,7 +451,7 @@
   }
 
   async function save(): Promise<boolean> {
-    if (!effectiveDraft) return false;
+    if (!effectiveDraft || saving) return false;
     if (resumeMode === 'master' && pendingExternalResume) {
       showToast('主简历已有新版本，请先载入最新版本再继续保存');
       return false;
@@ -362,7 +466,9 @@
           activeVariant.version
         );
         adoptVariant(result.variant);
-        variants = await backend.listResumeVariants();
+        variants = variants.map((variant) =>
+          variant.id === result.variant.id ? result.variant : variant
+        );
         showToast(`岗位版本已保存为 v${result.variant.version}`);
       } else {
         const saved = await backend.saveResume(structuredClone(effectiveDraft));
@@ -975,6 +1081,21 @@
   }
 
   onMount(() => {
+    let mounted = true;
+    routeMounted = true;
+    let unlistenClose: (() => void) | undefined;
+    if (window.__TAURI_INTERNALS__) {
+      void getCurrentWindow()
+        .onCloseRequested((event) => {
+          event.preventDefault();
+          requestLeave(() => backend.exitApp());
+        })
+        .then((unlisten) => {
+          if (mounted) unlistenClose = unlisten;
+          else unlisten();
+        })
+        .catch((error) => showToast(String(error)));
+    }
     const handleShortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === 's') {
         event.preventDefault();
@@ -983,12 +1104,12 @@
     };
     window.addEventListener('keydown', handleShortcut);
     window.addEventListener('dragend', clearDragSource);
-    if ($page.url?.searchParams.get('assistant') === '1') {
-      const marketMode = $page.url.searchParams.get('market') === '1';
+    if ($pageUrl?.searchParams.get('assistant') === '1') {
+      const marketMode = $pageUrl.searchParams.get('market') === '1';
       const marketContext = marketMode
         ? {
-            keywordKeys: $page.url.searchParams.getAll('keyword'),
-            focusSkills: $page.url.searchParams.getAll('focusSkill')
+            keywordKeys: $pageUrl.searchParams.getAll('keyword'),
+            focusSkills: $pageUrl.searchParams.getAll('focusSkill')
           }
         : null;
       const focusLabel = marketContext?.focusSkills.join('、');
@@ -998,12 +1119,14 @@
           : '请基于当前本地岗位样本为主简历安排优化优先级。市场需求不是我的经历证据；只能使用已确认事实，遇到真实缺口请先提问，不要直接生成修改。'
         : '';
       void openAssistant(
-        marketMode ? null : $page.url.searchParams.get('job'),
+        marketMode ? null : $pageUrl.searchParams.get('job'),
         marketPrompt,
         marketContext
       );
     }
     return () => {
+      mounted = false;
+      unlistenClose?.();
       window.removeEventListener('keydown', handleShortcut);
       window.removeEventListener('dragend', clearDragSource);
     };
@@ -1012,6 +1135,7 @@
 
 <div
   class="page-content flex h-[calc(100vh-74px)] min-h-[646px] max-w-none flex-col overflow-hidden pb-6"
+  inert={saving && !pendingLeave}
 >
   <div class="mb-5 flex shrink-0 items-end justify-between">
     <div class="min-w-0">
@@ -1033,7 +1157,7 @@
             class="select h-9 w-[260px] py-1 text-xs"
             value={activeVariant?.id ?? ''}
             aria-label="选择岗位版本"
-            on:change={(event) => void selectVariant(event.currentTarget.value)}
+            on:change={(event) => selectVariant(event.currentTarget)}
             ><option value="" disabled>选择已有岗位版本</option>{#each variants as variant}<option
                 value={variant.id}
                 >{variant.company} · {variant.jobTitle}{variant.stale ? ' · 待同步' : ''}</option
@@ -2325,6 +2449,43 @@
   >
     {toast}
   </div>{/if}
+
+{#if pendingLeave}
+  <div class="fixed inset-0 z-[80] grid place-items-center bg-black/25 p-4">
+    <div
+      class="panel w-full max-w-md p-6 shadow-xl"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="resume-leave-title"
+      aria-describedby="resume-leave-description"
+      tabindex="-1"
+      use:modalFocus={{
+        close: () => (pendingLeave = null),
+        canClose: !saving,
+        initialFocus: '[data-keep-editing]'
+      }}
+    >
+      <h3 id="resume-leave-title" class="text-lg font-semibold">简历有未保存修改</h3>
+      <p id="resume-leave-description" class="mt-2 text-sm leading-6 body-muted">
+        保存修改后继续，或放弃本次修改。
+      </p>
+      <div class="mt-5 flex flex-wrap justify-end gap-2">
+        <button
+          class="btn"
+          data-keep-editing
+          disabled={saving}
+          on:click={() => (pendingLeave = null)}>继续编辑</button
+        >
+        <button class="btn-danger" disabled={saving} on:click={() => void finishLeave(false)}
+          >放弃修改</button
+        >
+        <button class="btn-primary" disabled={saving} on:click={() => void finishLeave(true)}
+          >{saving ? '正在保存…' : '保存并离开'}</button
+        >
+      </div>
+    </div>
+  </div>
+{/if}
 
 <style>
   .mode-button {

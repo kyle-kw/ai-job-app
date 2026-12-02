@@ -340,7 +340,7 @@ pub async fn start_job_detail_extraction(
         let mut succeeded = 0_usize;
         let mut failures = Vec::new();
 
-        for (index, mut job) in jobs.into_iter().enumerate() {
+        for (index, job) in jobs.into_iter().enumerate() {
             let progress = 8 + ((index as i64) * 86 / total as i64);
             update_task(
                 &app,
@@ -371,8 +371,8 @@ pub async fn start_job_detail_extraction(
                 Ok(mut details) => {
                     details.extracted_at = time::shanghai_rfc3339();
                     details.extractor_version = "job-detail-extraction@1.0.0".into();
-                    job.structured_details = Some(details);
-                    match db.save_job(&job) {
+                    match db.update_job(&job.id, |stored| stored.structured_details = Some(details))
+                    {
                         Ok(()) => succeeded += 1,
                         Err(error) => failures.push(format!("{}：{error}", job.title)),
                     }

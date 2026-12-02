@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mockSnapshot } from '$lib/mock-data';
-import { snapshot } from '$lib/stores/app';
+import { mockSnapshot } from '#lib/mock-data';
+import { snapshot } from '#lib/stores/app';
 import ResumePage from './+page.svelte';
 
 afterEach(() => {

@@ -1,14 +1,15 @@
 <script lang="ts">
   import { ArrowLeft, Info, RefreshCw, Search, ShieldCheck, X } from 'lucide-svelte';
-  import { POPULAR_BOSS_CITIES, isBossCityName, matchingBossCities } from '$lib/boss-cities';
-  import { COMPANY_SCALE_FILTER_OPTIONS, SALARY_FILTER_OPTIONS } from '$lib/job-filters';
-  import { modalFocus } from '$lib/modal-focus';
-  import type { SearchSpec } from '$lib/types';
+  import { POPULAR_BOSS_CITIES, isBossCityName, matchingBossCities } from '#lib/boss-cities';
+  import { COMPANY_SCALE_FILTER_OPTIONS, SALARY_FILTER_OPTIONS } from '#lib/job-filters';
+  import { modalFocus } from '#lib/modal-focus';
+  import type { SearchSpec } from '#lib/types';
 
   export let open = false;
   export let searchSpec: SearchSpec;
   export let scraping = false;
   export let scrapeTaskRunning = false;
+  export let bossReady = true;
   export let onStart: () => void | Promise<void>;
 
   let confirming = false;
@@ -140,6 +141,11 @@
         ><X size={17} /></button
       >
     </div>
+    {#if !bossReady}
+      <p class="mx-6 mt-4 rounded-lg bg-brand-soft px-3 py-2 text-xs leading-5 text-brand">
+        开始抓取后会打开 BOSS 专用浏览器。登录验证完成后，任务将自动继续。
+      </p>
+    {/if}
     {#if confirming}
       <div
         class="rounded-2xl border p-5"

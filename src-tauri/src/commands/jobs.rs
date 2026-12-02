@@ -80,11 +80,7 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapSnapshot, String
 
 #[tauri::command]
 pub fn list_jobs_page(state: State<'_, AppState>, query: JobQuery) -> Result<JobPage, String> {
-    let resume = state.db.active_resume()?;
-    let provider = state.db.default_provider()?;
-    let mut page = state.db.list_jobs_page(&query)?;
-    crate::assistant::mark_fit_cache_status(&mut page.items, resume.as_ref(), provider.as_ref());
-    Ok(page)
+    state.db.list_jobs_page(&query)
 }
 
 #[tauri::command]
@@ -106,6 +102,17 @@ pub fn get_job(state: State<'_, AppState>, job_id: String) -> Result<Job, String
         .db
         .get_job(&job_id)?
         .ok_or_else(|| "Job does not exist.".to_string())
+}
+
+#[tauri::command]
+pub fn set_job_application(
+    state: State<'_, AppState>,
+    job_id: String,
+    status: JobApplicationStatus,
+    note: String,
+) -> Result<JobApplication, String> {
+    distribution::require_privacy(&state)?;
+    state.db.set_job_application(&job_id, status, note)
 }
 
 #[tauri::command]

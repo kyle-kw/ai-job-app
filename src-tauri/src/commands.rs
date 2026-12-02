@@ -139,6 +139,7 @@ fn new_task(kind: &str, title: &str) -> TaskRun {
         progress: 0,
         message: "等待开始".into(),
         recoverable_error: None,
+        fit_batch_result: None,
         created_at: now.clone(),
         updated_at: now,
         logs: vec![],

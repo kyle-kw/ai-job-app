@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
-import { backend } from '$lib/services/backend';
-import type { AppUpdateInfo } from '$lib/types';
+import { backend } from '#lib/services/backend';
+import type { AppUpdateInfo } from '#lib/types';
 
 export const availableUpdate = writable<AppUpdateInfo | null>(null);
 export const updateChecking = writable(false);

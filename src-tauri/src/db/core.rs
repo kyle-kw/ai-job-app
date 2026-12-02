@@ -104,6 +104,21 @@ impl Database {
         self.list_json("SELECT payload_json FROM task_runs ORDER BY updated_at DESC LIMIT 30")
     }
 
+    pub fn task_by_id(&self, id: &str) -> Result<Option<TaskRun>, String> {
+        let result: Option<String> = self
+            .connect()?
+            .query_row(
+                "SELECT payload_json FROM task_runs WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        result
+            .map(|payload| serde_json::from_str(&payload).map_err(|error| error.to_string()))
+            .transpose()
+    }
+
     pub fn save_task(&self, task: &TaskRun) -> Result<(), String> {
         let connection = self.connect()?;
         let payload = serde_json::to_string(task).map_err(|error| error.to_string())?;

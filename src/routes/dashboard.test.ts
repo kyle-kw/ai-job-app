@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from './+page.svelte';
-import { backend } from '$lib/services/backend';
-import { mockSnapshot } from '$lib/mock-data';
-import { loading, snapshot } from '$lib/stores/app';
+import { backend } from '#lib/services/backend';
+import { mockSnapshot } from '#lib/mock-data';
+import { loading, snapshot } from '#lib/stores/app';
 
 function readyState() {
   const state = structuredClone(mockSnapshot);
@@ -31,22 +31,17 @@ describe('dashboard', () => {
     loading.set(false);
   });
 
-  it('shows setup guidance until BOSS and the default model are ready', () => {
+  it('opens the workbench with local data before BOSS and model setup', async () => {
     render(Dashboard);
-    expect(screen.getByText('先完成两项必要配置')).toBeInTheDocument();
-    expect(screen.getByText('登录 BOSS 直聘')).toBeInTheDocument();
-    expect(screen.getByText('配置默认模型')).toBeInTheDocument();
-    expect(
-      screen.getByText('配置未完成时，其他页面仍然可以正常查看。', { exact: false })
-    ).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: '必要配置进度' })).toHaveAttribute(
-      'aria-valuenow',
-      '0'
-    );
-    expect(screen.queryByText('求职工作台')).not.toBeInTheDocument();
+    expect(screen.getByText('求职工作台')).toBeInTheDocument();
+    expect(screen.getByText('搜索时登录')).toBeInTheDocument();
+    expect(screen.getByText('未配置')).toBeInTheDocument();
+    expect(await screen.findByText('AI Agent 开发工程师')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: '开始岗位搜索' }));
+    expect(screen.getByText(/登录验证完成后，任务将自动继续/)).toBeInTheDocument();
   });
 
-  it('switches to the workbench and loads counts, matches, and the latest successful report', async () => {
+  it('loads counts, matches, and the latest successful report', async () => {
     const state = readyState();
     state.scrapeRuns = [
       {
@@ -77,7 +72,7 @@ describe('dashboard', () => {
     expect(screen.getByText('本次岗位样本观察')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '数据分析观察' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '开始岗位搜索' })).toHaveLength(1);
-    expect(screen.getByRole('heading', { name: '工作台已就绪' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '简历与连接' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '管理连接' })).toHaveAttribute(
       'href',
       '/settings#boss'

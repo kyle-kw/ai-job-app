@@ -4,7 +4,7 @@ import type {
   ResumeCoverageReport,
   ResumeProfile,
   ResumeTargetRef
-} from '$lib/types';
+} from '#lib/types';
 
 const MAX_DESCRIPTION_REQUIREMENTS = 20;
 const FNV_64_OFFSET = 0xcbf29ce484222325n;

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Download, RefreshCw } from 'lucide-svelte';
-  import { backend } from '$lib/services/backend';
-  import { runningTasks } from '$lib/stores/app';
-  import type { AppUpdateInfo, UpdateEvent } from '$lib/types';
+  import { backend } from '#lib/services/backend';
+  import { runningTasks } from '#lib/stores/app';
+  import type { AppUpdateInfo, UpdateEvent } from '#lib/types';
 
   export let update: AppUpdateInfo;
   export let onLater: () => void;

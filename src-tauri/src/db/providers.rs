@@ -1,6 +1,6 @@
 use super::Database;
 use crate::models::AiProviderConfig;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 impl Database {
     pub fn list_providers(&self) -> Result<Vec<AiProviderConfig>, String> {
@@ -23,11 +23,28 @@ impl Database {
     }
 
     pub fn default_provider(&self) -> Result<Option<AiProviderConfig>, String> {
-        Ok(
-            crate::provider_policy::available_providers(self.list_providers()?)
-                .into_iter()
-                .find(|provider| provider.is_default && provider.verified),
-        )
+        let connection = self.connect()?;
+        Self::default_provider_in(&connection)
+    }
+
+    pub(super) fn default_provider_in(
+        connection: &Connection,
+    ) -> Result<Option<AiProviderConfig>, String> {
+        let mut statement = connection
+            .prepare("SELECT payload_json FROM ai_providers ORDER BY rowid")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        let providers = rows
+            .map(|row| {
+                let payload = row.map_err(|error| error.to_string())?;
+                serde_json::from_str(&payload).map_err(|error| error.to_string())
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(crate::provider_policy::available_providers(providers)
+            .into_iter()
+            .find(|provider| provider.is_default && provider.verified))
     }
 
     pub fn save_provider(&self, provider: &AiProviderConfig) -> Result<(), String> {

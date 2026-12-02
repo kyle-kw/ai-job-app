@@ -3,7 +3,7 @@ import type {
   ResumeRebaseChange,
   ResumeRebasePreview,
   ResumeRebaseResolution
-} from '$lib/types';
+} from '#lib/types';
 
 const fields: ReadonlyArray<[keyof ResumeProfile, string]> = [
   ['name', '姓名'],

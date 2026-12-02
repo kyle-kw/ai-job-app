@@ -1,4 +1,4 @@
-import type { ResumeHealthIssue, ResumeHealthReport, ResumeProfile } from '$lib/types';
+import type { ResumeHealthIssue, ResumeHealthReport, ResumeProfile } from '#lib/types';
 
 const severityOrder = { error: 0, warning: 1, suggestion: 2 } as const;
 const numberWithUnitPattern =

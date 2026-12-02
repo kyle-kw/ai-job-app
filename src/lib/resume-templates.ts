@@ -1,4 +1,4 @@
-import type { ProfessionalSkillGroup, ResumeProfile, ResumeTemplateId } from '$lib/types';
+import type { ProfessionalSkillGroup, ResumeProfile, ResumeTemplateId } from '#lib/types';
 
 export type ResumeSectionKey =
   'summary' | 'professionalSkills' | 'experiences' | 'projects' | 'certifications' | 'education';

@@ -15,7 +15,7 @@ async fn analyze_job_internal(
     job_id: &str,
     force: bool,
 ) -> Result<FitAnalysisResult, String> {
-    let mut job = db
+    let job = db
         .get_job(job_id)?
         .ok_or_else(|| "岗位不存在。".to_string())?;
     let resume = db
@@ -23,9 +23,11 @@ async fn analyze_job_internal(
         .ok_or_else(|| "请先导入主简历。".to_string())?;
     let provider = db.default_provider()?;
     let input_hash = fit_input_hash(&job, &resume, provider.as_ref());
+    let job_hash = fit_job_hash(&job);
+    let context = fit_context_hash(&resume, provider.as_ref());
     if !force {
         if let Some(fit) = &job.fit {
-            if fit.input_hash == input_hash && fit.cache_status != "legacy" {
+            if fit.input_hash == input_hash && fit.cache_status == "fresh" {
                 return Ok(FitAnalysisResult {
                     source: if fit.analysis_source == "llm" {
                         "llm"
@@ -58,7 +60,10 @@ async fn analyze_job_internal(
             "weights": {"technical":30,"experience":25,"behavior":15,"career":30}
         });
         match llm::run_skill::<FitReport>(provider, skills::JOB_FIT, &input).await {
-            Ok(mut report) if fit_report_uses_chinese(&report) => {
+            Ok(mut report)
+                if (0..=100).contains(&report.overall_score)
+                    && fit_report_uses_chinese(&report) =>
+            {
                 report.input_hash = input_hash;
                 report.analysis_source = "llm".into();
                 report.fallback_reason = None;
@@ -69,7 +74,7 @@ async fn analyze_job_internal(
             }
             Ok(_) => {
                 fallback.fallback_reason = Some("invalid_output".into());
-                warning = Some("模型结果未按要求使用简体中文，已使用中文本地基础匹配。".into());
+                warning = Some("模型结果不符合格式要求，已使用本地基础匹配。".into());
                 fallback
             }
             Err(error) => {
@@ -91,8 +96,7 @@ async fn analyze_job_internal(
         "local"
     }
     .to_string();
-    job.fit = Some(fit);
-    db.save_job(&job)?;
+    let job = db.save_job_fit(&job.id, fit, &job_hash, &context)?;
     Ok(FitAnalysisResult {
         job,
         cache_hit: false,
@@ -118,9 +122,6 @@ pub async fn start_fit_batch(
     job_ids: Vec<String>,
 ) -> Result<String, String> {
     distribution::require_privacy(&state)?;
-    if let Some(task) = state.db.running_task("fit")? {
-        return Ok(task.id);
-    }
     let mut seen = HashSet::new();
     let ids = job_ids
         .into_iter()
@@ -143,10 +144,7 @@ pub async fn start_fit_batch(
     tauri::async_runtime::spawn(async move {
         let mut task = task;
         let total = ids.len();
-        let mut ai = 0;
-        let mut local = 0;
-        let mut cached = 0;
-        let mut failed = 0;
+        let mut outcome = FitBatchResult::default();
         for (index, id) in ids.iter().enumerate() {
             update_task(
                 &app,
@@ -158,13 +156,21 @@ pub async fn start_fit_batch(
                 None,
             );
             match analyze_job_internal(&db, id, false).await {
-                Ok(result) if result.cache_hit => cached += 1,
-                Ok(result) if result.source == "llm" => ai += 1,
-                Ok(_) => local += 1,
-                Err(_) => failed += 1,
+                Ok(result) if result.cache_hit => outcome.cached += 1,
+                Ok(result) if result.source == "llm" => outcome.ai += 1,
+                Ok(_) => outcome.local += 1,
+                Err(error) => outcome.failures.push(FitBatchFailure {
+                    job_id: id.clone(),
+                    reason: safe_fit_failure_reason(&error).into(),
+                }),
             }
         }
-        let message = format!("完成：AI {ai}，本地基础 {local}，缓存跳过 {cached}，失败 {failed}");
+        let failed = outcome.failures.len();
+        let message = format!(
+            "AI {} · 本地基础 {} · 缓存跳过 {} · 失败 {failed}",
+            outcome.ai, outcome.local, outcome.cached
+        );
+        task.fit_batch_result = Some(outcome);
         update_task(
             &app,
             &db,
@@ -184,4 +190,49 @@ pub async fn start_fit_batch(
         );
     });
     Ok(task_id)
+}
+
+fn safe_fit_failure_reason(error: &str) -> &'static str {
+    match error {
+        "岗位不存在。" | "岗位不存在或已被删除。" => "岗位已删除或不存在。",
+        "请先导入主简历。" => "主简历暂不可用。",
+        "匹配条件已变更，请重新分析。" => "岗位、主简历或模型在分析期间发生变更。",
+        _ => "读取数据或保存分析结果失败。",
+    }
+}
+
+#[tauri::command]
+pub async fn retry_fit_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<FitBatchRetryResult, String> {
+    distribution::require_privacy(&state)?;
+    let task = state
+        .db
+        .task_by_id(&task_id)?
+        .filter(|task| task.kind == "fit" && matches!(task.state.as_str(), "completed" | "failed"))
+        .ok_or_else(|| "找不到已结束的批量匹配任务。".to_string())?;
+    let failures = task
+        .fit_batch_result
+        .map(|outcome| outcome.failures)
+        .unwrap_or_default();
+    if failures.is_empty() {
+        return Err("该任务没有可重试的失败项。".into());
+    }
+    let mut skipped = 0;
+    let mut ids = Vec::new();
+    for failure in failures {
+        if state.db.job_exists(&failure.job_id)? {
+            ids.push(failure.job_id);
+        } else {
+            skipped += 1;
+        }
+    }
+    let task_id = if ids.is_empty() {
+        None
+    } else {
+        Some(start_fit_batch(app, state, ids).await?)
+    };
+    Ok(FitBatchRetryResult { task_id, skipped })
 }

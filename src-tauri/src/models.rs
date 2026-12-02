@@ -160,6 +160,38 @@ pub struct Job {
     pub patches: Vec<ResumePatch>,
     #[serde(default)]
     pub structured_details: Option<JobStructuredDetails>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<JobApplication>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JobApplicationStatus {
+    Untracked,
+    ToApply,
+    Applied,
+    Interviewing,
+    Closed,
+}
+
+impl JobApplicationStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Untracked => "untracked",
+            Self::ToApply => "to-apply",
+            Self::Applied => "applied",
+            Self::Interviewing => "interviewing",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobApplication {
+    pub status: JobApplicationStatus,
+    pub note: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -191,6 +223,8 @@ pub struct JobQuery {
     pub sort: String,
     #[serde(default)]
     pub cursor: Option<String>,
+    #[serde(default)]
+    pub application_status: Option<JobApplicationStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -736,6 +770,31 @@ pub struct TaskRun {
     pub updated_at: String,
     #[serde(default)]
     pub logs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_batch_result: Option<FitBatchResult>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FitBatchResult {
+    pub ai: usize,
+    pub local: usize,
+    pub cached: usize,
+    pub failures: Vec<FitBatchFailure>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FitBatchFailure {
+    pub job_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FitBatchRetryResult {
+    pub task_id: Option<String>,
+    pub skipped: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

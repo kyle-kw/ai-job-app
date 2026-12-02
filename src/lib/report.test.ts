@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { mockJobs } from '$lib/mock-data';
+import { mockJobs } from '#lib/mock-data';
 import {
   buildClientJobDataReport,
   buildScrapeSampleSummary,
   classifyJobRole,
   parseMonthlySalary
-} from '$lib/report';
-import type { ScrapeRun, SearchSpec } from '$lib/types';
+} from '#lib/report';
+import type { ScrapeRun, SearchSpec } from '#lib/types';
 
 describe('job data report', () => {
   it('classifies Chinese AI titles without matching English substrings', () => {

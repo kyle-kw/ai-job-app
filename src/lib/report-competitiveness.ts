@@ -1,10 +1,10 @@
-import { exactMatcher, resumeSearchFields } from '$lib/resume-coverage';
+import { exactMatcher, resumeSearchFields } from '#lib/resume-coverage';
 import type {
   ReportBucket,
   ReportCompetitivenessAnalysis,
   ReportCompetitivenessItem,
   ResumeProfile
-} from '$lib/types';
+} from '#lib/types';
 
 export function buildLocalReportCompetitiveness(
   skills: ReportBucket[],

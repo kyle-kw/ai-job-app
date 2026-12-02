@@ -9,7 +9,7 @@
     TriangleAlert,
     WandSparkles
   } from 'lucide-svelte';
-  import type { ResumeCoverageItem, ResumeCoverageReport } from '$lib/types';
+  import type { ResumeCoverageItem, ResumeCoverageReport } from '#lib/types';
 
   export let report: ResumeCoverageReport | null = null;
   export let aiReady = false;

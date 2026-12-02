@@ -11,6 +11,23 @@ fn list_job_cities_with_connection(connection: &Connection) -> Result<Vec<String
         .map_err(|error| error.to_string())
 }
 
+fn current_fit_context(connection: &Connection) -> Result<Option<String>, String> {
+    let Some(resume) = Database::active_resume_in(connection)? else {
+        return Ok(None);
+    };
+    let provider = Database::default_provider_in(connection)?;
+    Ok(Some(crate::assistant::fit_context_hash(
+        &resume,
+        provider.as_ref(),
+    )))
+}
+
+fn read_scored_job((payload, score): (String, Option<i64>)) -> Result<Job, String> {
+    let mut job = serde_json::from_str(&payload).map_err(|error| error.to_string())?;
+    crate::assistant::mark_fit_cache_status(&mut job, score);
+    Ok(job)
+}
+
 impl Database {
     pub fn list_jobs(&self) -> Result<Vec<Job>, String> {
         let connection = self.connect()?;
@@ -32,11 +49,14 @@ impl Database {
 
     pub fn list_jobs_page(&self, query: &JobQuery) -> Result<JobPage, String> {
         let sort = normalize_job_sort(&query.sort);
-        let connection = self.connect()?;
-        let (where_without_cursor, count_values) = job_query_where(query, false)?;
+        let mut db = self.connect()?;
+        let connection = db.transaction().map_err(|error| error.to_string())?;
+        let fit_context = current_fit_context(&connection)?;
+        let (where_without_cursor, count_values) =
+            job_query_where(query, false, fit_context.as_deref())?;
         let total = connection
             .query_row(
-                &format!("SELECT COUNT(*) FROM jobs WHERE {where_without_cursor}"),
+                &format!("{SCORED_JOBS_SQL} SELECT COUNT(*) FROM scored_jobs AS jobs WHERE {where_without_cursor}"),
                 params_from_iter(count_values.iter()),
                 |row| row.get::<_, i64>(0),
             )
@@ -48,9 +68,9 @@ impl Database {
                 |row| row.get::<_, i64>(0),
             )
             .map_err(|error| error.to_string())?;
-        let (where_clause, values) = job_query_where(query, true)?;
+        let (where_clause, values) = job_query_where(query, true, fit_context.as_deref())?;
         let sql = format!(
-            "SELECT payload_json,COALESCE(fit_score,0),last_seen,{JOB_SALARY_SORT_SQL},id FROM jobs WHERE {where_clause} ORDER BY {} LIMIT {}",
+            "{SCORED_JOBS_SQL} SELECT {JOB_WITH_APPLICATION_SQL},{FIT_SORT_SQL},last_seen,{JOB_SALARY_SORT_SQL},id FROM scored_jobs AS jobs WHERE {where_clause} ORDER BY {} LIMIT {}",
             job_order_by(sort),
             JOB_PAGE_SIZE + 1
         );
@@ -79,6 +99,7 @@ impl Database {
                 .map(|(_, score, last_seen, salary_mid, id)| {
                     encode_job_cursor(&JobCursor {
                         sort: sort.to_string(),
+                        fit_context: fit_context.clone(),
                         score: *score,
                         last_seen: last_seen.clone(),
                         salary_mid: *salary_mid,
@@ -91,8 +112,8 @@ impl Database {
         };
         let mut items = records
             .into_iter()
-            .map(|(payload, _, _, _, _)| {
-                serde_json::from_str(&payload).map_err(|error| error.to_string())
+            .map(|(payload, score, _, _, _)| {
+                read_scored_job((payload, (score >= 0).then_some(score)))
             })
             .collect::<Result<Vec<_>, _>>()?;
         mark_latest_new_jobs(&connection, &mut items)?;
@@ -182,11 +203,13 @@ impl Database {
     pub fn job_ids_for_query(&self, query: &JobQuery) -> Result<Vec<String>, String> {
         let mut query = query.clone();
         query.cursor = None;
-        let (where_clause, values) = job_query_where(&query, false)?;
-        let connection = self.connect()?;
+        let mut db = self.connect()?;
+        let connection = db.transaction().map_err(|error| error.to_string())?;
+        let fit_context = current_fit_context(&connection)?;
+        let (where_clause, values) = job_query_where(&query, false, fit_context.as_deref())?;
         let mut statement = connection
             .prepare(&format!(
-                "SELECT id FROM jobs WHERE {where_clause} ORDER BY {}",
+                "{SCORED_JOBS_SQL} SELECT id FROM scored_jobs AS jobs WHERE {where_clause} ORDER BY {}",
                 job_order_by(normalize_job_sort(&query.sort))
             ))
             .map_err(|error| error.to_string())?;
@@ -202,24 +225,23 @@ impl Database {
     pub fn jobs_for_query(&self, query: &JobQuery) -> Result<Vec<Job>, String> {
         let mut query = query.clone();
         query.cursor = None;
-        let (where_clause, values) = job_query_where(&query, false)?;
-        let connection = self.connect()?;
+        let mut db = self.connect()?;
+        let connection = db.transaction().map_err(|error| error.to_string())?;
+        let fit_context = current_fit_context(&connection)?;
+        let (where_clause, values) = job_query_where(&query, false, fit_context.as_deref())?;
         let mut statement = connection
             .prepare(&format!(
-                "SELECT payload_json FROM jobs WHERE {where_clause} ORDER BY {}",
+                "{SCORED_JOBS_SQL} SELECT payload_json,effective_fit_score FROM scored_jobs AS jobs WHERE {where_clause} ORDER BY {}",
                 job_order_by(normalize_job_sort(&query.sort))
             ))
             .map_err(|error| error.to_string())?;
         let rows = statement
             .query_map(params_from_iter(values.iter()), |row| {
-                row.get::<_, String>(0)
+                Ok((row.get(0)?, row.get(1)?))
             })
             .map_err(|error| error.to_string())?;
         let mut jobs = rows
-            .map(|row| {
-                let json = row.map_err(|error| error.to_string())?;
-                serde_json::from_str(&json).map_err(|error| error.to_string())
-            })
+            .map(|row| read_scored_job(row.map_err(|error| error.to_string())?))
             .collect::<Result<Vec<_>, _>>()?;
         mark_latest_new_jobs(&connection, &mut jobs)?;
         Ok(jobs)
@@ -229,6 +251,37 @@ impl Database {
         self.list_json(
             "SELECT payload_json FROM jobs WHERE has_description=1 AND has_structured_details=0 ORDER BY last_seen DESC",
         )
+    }
+
+    pub fn set_job_application(
+        &self,
+        id: &str,
+        status: JobApplicationStatus,
+        note: String,
+    ) -> Result<JobApplication, String> {
+        let updated_at = time::shanghai_rfc3339();
+        let changed = self.connect()?.execute(
+            "UPDATE jobs SET application_status=?1,application_note=?2,application_updated_at=?3 WHERE id=?4",
+            params![status.as_str(), note, updated_at, id],
+        ).map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err("岗位不存在或已被删除。".into());
+        }
+        Ok(JobApplication {
+            status,
+            note,
+            updated_at,
+        })
+    }
+
+    pub fn job_exists(&self, id: &str) -> Result<bool, String> {
+        self.connect()?
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())
     }
 
     pub fn delete_job(&self, job_id: &str) -> Result<i64, String> {
@@ -243,14 +296,19 @@ impl Database {
         let mut query = query.clone();
         query.cursor = None;
         query.missing_description = true;
-        let (where_clause, values) = job_query_where(&query, false)?;
-        let connection = self.connect()?;
+        let mut db = self.connect()?;
+        let connection = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        let fit_context = current_fit_context(&connection)?;
+        let (where_clause, values) = job_query_where(&query, false, fit_context.as_deref())?;
         let changed = connection
             .execute(
-                &format!("DELETE FROM jobs WHERE {where_clause}"),
+                &format!("{SCORED_JOBS_SQL} DELETE FROM jobs WHERE id IN (SELECT id FROM scored_jobs AS jobs WHERE {where_clause})"),
                 params_from_iter(values.iter()),
             )
             .map_err(|error| error.to_string())?;
+        connection.commit().map_err(|error| error.to_string())?;
         Ok(changed as i64)
     }
 
@@ -336,16 +394,15 @@ impl Database {
     }
 
     pub fn get_job(&self, id: &str) -> Result<Option<Job>, String> {
-        let connection = self.connect()?;
-        let json = connection
-            .query_row("SELECT payload_json FROM jobs WHERE id = ?1", [id], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()
-            .map_err(|error| error.to_string())?;
-        let mut job = json
-            .map(|value| serde_json::from_str(&value).map_err(|error| error.to_string()))
-            .transpose()?;
+        let mut db = self.connect()?;
+        let connection = db.transaction().map_err(|error| error.to_string())?;
+        let context = current_fit_context(&connection)?;
+        let row = connection.query_row(
+            &format!("{SCORED_JOBS_SQL} SELECT {JOB_WITH_APPLICATION_SQL},effective_fit_score FROM scored_jobs WHERE id=?2"),
+            params![context, id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().map_err(|error| error.to_string())?;
+        let mut job = row.map(read_scored_job).transpose()?;
         if let Some(job) = job.as_mut() {
             mark_latest_new_jobs(&connection, std::slice::from_mut(job))?;
         }
@@ -449,22 +506,68 @@ impl Database {
         )
     }
 
-    pub fn save_job(&self, job: &Job) -> Result<(), String> {
-        let connection = self.connect()?;
-        let payload = serde_json::to_string(job).map_err(|error| error.to_string())?;
-        let meta = JobQueryMetadata::from_job(job);
-        let changed = connection
-            .execute(
-                "UPDATE jobs SET payload_json=?1,last_seen=?2,search_text=?3,salary_min=?4,salary_max=?5,company_scale_code=?6,city=?7,query_is_new=?8,fit_score=?9,has_description=?10,has_structured_details=?11 WHERE id=?12",
-                params![payload, job.last_seen, meta.search_text, meta.salary_min, meta.salary_max, meta.company_scale_code, meta.city, meta.is_new, meta.fit_score, meta.has_description, meta.has_structured_details, job.id],
-            )
+    pub fn update_job(&self, id: &str, change: impl FnOnce(&mut Job)) -> Result<(), String> {
+        let mut connection = self.connect()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;
-        if changed == 0 {
-            return Err(format!(
-                "Job {} does not exist; changes were not saved.",
-                job.id
-            ));
-        }
-        Ok(())
+        let mut job = read_job_for_update(&transaction, id)?;
+        change(&mut job);
+        let payload = serde_json::to_string(&job).map_err(|error| error.to_string())?;
+        let meta = JobQueryMetadata::from_job(&job);
+        let job_hash = crate::assistant::fit_job_hash(&job);
+        transaction.execute(
+            "UPDATE jobs SET payload_json=?1,search_text=?2,has_structured_details=?3,fit_job_hash=?4 WHERE id=?5",
+            params![payload, meta.search_text, meta.has_structured_details, job_hash, id],
+        ).map_err(|error| error.to_string())?;
+        transaction.commit().map_err(|error| error.to_string())
     }
+
+    pub fn save_job_fit(
+        &self,
+        id: &str,
+        fit: crate::models::FitReport,
+        job_hash: &str,
+        context: &str,
+    ) -> Result<Job, String> {
+        let mut connection = self.connect()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        let mut job = read_job_for_update(&transaction, id)?;
+        if current_fit_context(&transaction)?.as_deref() != Some(context)
+            || crate::assistant::fit_job_hash(&job) != job_hash
+        {
+            return Err("匹配条件已变更，请重新分析。".into());
+        }
+        let score = fit.overall_score;
+        job.fit = Some(fit);
+        let payload = serde_json::to_string(&job).map_err(|error| error.to_string())?;
+        transaction.execute(
+            "UPDATE jobs SET payload_json=?1,fit_score=?2,fit_result_job_hash=?3,fit_context_hash=?4 WHERE id=?5",
+            params![payload, score, job_hash, context, id],
+        ).map_err(|error| error.to_string())?;
+        job = transaction
+            .query_row(
+                &format!("SELECT {JOB_WITH_APPLICATION_SQL} FROM jobs WHERE id=?1"),
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|error| error.to_string())
+            .and_then(|payload| read_scored_job((payload, Some(score))))?;
+        mark_latest_new_jobs(&transaction, std::slice::from_mut(&mut job))?;
+        transaction.commit().map_err(|error| error.to_string())?;
+        Ok(job)
+    }
+}
+
+fn read_job_for_update(connection: &Connection, id: &str) -> Result<Job, String> {
+    let payload: String = connection
+        .query_row("SELECT payload_json FROM jobs WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "岗位不存在或已被删除。".to_string())?;
+    serde_json::from_str(&payload).map_err(|error| error.to_string())
 }

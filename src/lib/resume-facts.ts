@@ -1,5 +1,5 @@
-import type { ResumeFact, ResumeFactCategory, ResumeProfile, ResumeTemplateId } from '$lib/types';
-import { displayDegree, formatDateRange } from '$lib/resume-format';
+import type { ResumeFact, ResumeFactCategory, ResumeProfile, ResumeTemplateId } from '#lib/types';
+import { displayDegree, formatDateRange } from '#lib/resume-format';
 
 export const RESUME_FACT_CATEGORIES: ReadonlyArray<{ value: ResumeFactCategory; label: string }> = [
   { value: 'identity', label: '基本信息' },

@@ -1,13 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { BeforeNavigate } from '@sveltejs/kit';
+import type { BeforeNavigate } from '$app/navigation';
 import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { jobsBrowseHref } from '$lib/jobs-browse-cache';
-import { mockJobs, mockSnapshot } from '$lib/mock-data';
-import { backend } from '$lib/services/backend';
-import { snapshot } from '$lib/stores/app';
-import type { FitAnalysisResult, Job, JobPage, TaskRun } from '$lib/types';
+import { jobsBrowseHref } from '#lib/jobs-browse-cache';
+import { mockJobs, mockSnapshot } from '#lib/mock-data';
+import { backend } from '#lib/services/backend';
+import { snapshot } from '#lib/stores/app';
+import type { FitAnalysisResult, Job, JobPage, TaskRun } from '#lib/types';
 import JobPageComponent from './+page.svelte';
 
 const navigationMocks = vi.hoisted(() => ({
@@ -65,6 +65,7 @@ function leaveJobs(rendered: ReturnType<typeof renderJobs>, destination = '/resu
       },
       type: 'link',
       event: new MouseEvent('click') as PointerEvent,
+      shallow: false,
       willUnload: false,
       complete: Promise.resolve(),
       cancel: vi.fn()
@@ -170,6 +171,7 @@ describe('jobs navigation browsing state', () => {
     await fireEvent.input(screen.getByRole('slider'), { target: { value: '50' } });
     await fireEvent.change(screen.getByLabelText('公司规模'), { target: { value: '303' } });
     await fireEvent.change(screen.getByLabelText('岗位排序'), { target: { value: 'salary-desc' } });
+    await fireEvent.click(screen.getByRole('button', { name: '更多筛选' }));
     await fireEvent.click(screen.getByRole('checkbox', { name: '最近一次抓取新增' }));
     await fireEvent.click(screen.getByRole('checkbox', { name: '只看无原始详情' }));
     await waitFor(() =>
@@ -218,6 +220,7 @@ describe('jobs navigation browsing state', () => {
     expect(screen.getByLabelText('薪资范围')).toHaveValue('25-35');
     expect(screen.getByLabelText('公司规模')).toHaveValue('303');
     expect(screen.getByLabelText('岗位排序')).toHaveValue('salary-desc');
+    await fireEvent.click(screen.getByRole('button', { name: '更多筛选' }));
     expect(screen.getByRole('checkbox', { name: '最近一次抓取新增' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: '只看无原始详情' })).toBeChecked();
     expect(listJobs).toHaveBeenCalledTimes(callsBeforeLeaving);

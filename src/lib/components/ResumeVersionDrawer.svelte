@@ -10,10 +10,10 @@
     RotateCcw,
     X
   } from 'lucide-svelte';
-  import { backend } from '$lib/services/backend';
-  import { resumeTemplate } from '$lib/resume-templates';
-  import { displayDegree, formatDateRange } from '$lib/resume-format';
-  import { modalFocus } from '$lib/modal-focus';
+  import { backend } from '#lib/services/backend';
+  import { resumeTemplate } from '#lib/resume-templates';
+  import { displayDegree, formatDateRange } from '#lib/resume-format';
+  import { modalFocus } from '#lib/modal-focus';
   import type {
     ResumeCommitResult,
     ResumeProfile,
@@ -21,7 +21,7 @@
     ResumeVersionDetail,
     ResumeVersionSource,
     ResumeVersionSummary
-  } from '$lib/types';
+  } from '#lib/types';
 
   export let open = false;
   export let resume: ResumeProfile | null = null;

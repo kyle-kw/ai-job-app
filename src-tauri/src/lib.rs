@@ -58,7 +58,7 @@ fn updater_e2e_args() -> Option<(PathBuf, String)> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
@@ -138,6 +138,7 @@ pub fn run() {
             commands::list_job_options,
             commands::list_job_filter_options,
             commands::get_job,
+            commands::set_job_application,
             commands::delete_job,
             commands::delete_missing_description_jobs,
             commands::list_report_keywords,
@@ -152,6 +153,7 @@ pub fn run() {
             commands::save_resume,
             commands::list_resume_variants,
             commands::get_resume_variant,
+            commands::get_resume_variant_for_job,
             commands::create_resume_variant,
             commands::save_resume_variant,
             commands::delete_resume_variant,
@@ -162,6 +164,7 @@ pub fn run() {
             assistant::analyze_job,
             assistant::start_fit_batch,
             assistant::start_fit_batch_for_query,
+            assistant::retry_fit_batch,
             assistant::open_job_source,
             assistant::open_github_issues,
             assistant::get_interview_preparation_state,
@@ -190,6 +193,24 @@ pub fn run() {
             distribution::restart_app,
             distribution::exit_app,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running AI Job App");
+    app.run(|_app, _event| {
+        #[cfg(target_os = "macos")]
+        {
+            let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = _event
+            else {
+                return;
+            };
+            // The system Quit action uses the same close confirmation as the window.
+            if _app
+                .get_webview_window("main")
+                .is_some_and(|window| window.close().is_ok())
+            {
+                api.prevent_exit();
+            }
+        }
+    });
 }

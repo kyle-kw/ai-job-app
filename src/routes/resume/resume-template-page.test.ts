@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mockSnapshot } from '$lib/mock-data';
-import { snapshot } from '$lib/stores/app';
+import { mockSnapshot } from '#lib/mock-data';
+import { snapshot } from '#lib/stores/app';
 import ResumePage from './+page.svelte';
 
 describe('resume template examples', () => {

@@ -12,9 +12,12 @@ import type {
   ClearDataScope,
   DeleteJobsResult,
   FitAnalysisResult,
+  FitBatchRetryResult,
   ImportResumePayload,
   InterviewPreparationState,
   Job,
+  JobApplication,
+  JobApplicationStatus,
   JobFilterOptions,
   JobOption,
   JobPage,
@@ -45,7 +48,7 @@ import type {
   SearchSpec,
   TaskEvent,
   UpdateEvent
-} from '$lib/types';
+} from '#lib/types';
 
 export interface Backend {
   bootstrap(): Promise<BootstrapSnapshot>;
@@ -53,6 +56,11 @@ export interface Backend {
   listJobOptions(query?: string): Promise<JobOption[]>;
   listJobFilterOptions(): Promise<JobFilterOptions>;
   getJob(jobId: string): Promise<Job>;
+  setJobApplication(
+    jobId: string,
+    status: JobApplicationStatus,
+    note: string
+  ): Promise<JobApplication>;
   deleteJob(jobId: string): Promise<DeleteJobsResult>;
   deleteMissingDescriptionJobs(query: JobQuery): Promise<DeleteJobsResult>;
   listReportKeywords(): Promise<ReportKeyword[]>;
@@ -77,6 +85,7 @@ export interface Backend {
   saveResume(resume: ResumeProfile): Promise<ResumeProfile>;
   listResumeVariants(): Promise<ResumeVariantSummary[]>;
   getResumeVariant(variantId: string): Promise<ResumeVariantDetail>;
+  getResumeVariantForJob(jobId: string): Promise<ResumeVariantSummary | null>;
   createResumeVariant(jobId: string, expectedResumeVersion: number): Promise<ResumeVariantDetail>;
   saveResumeVariant(
     variantId: string,
@@ -101,6 +110,7 @@ export interface Backend {
   analyzeJob(jobId: string, force?: boolean): Promise<FitAnalysisResult>;
   startFitBatch(jobIds: string[]): Promise<string>;
   startFitBatchForQuery(query: JobQuery): Promise<string>;
+  retryFitBatch(taskId: string): Promise<FitBatchRetryResult>;
   openJobSource(jobId: string): Promise<void>;
   generateGreeting(jobId: string): Promise<string>;
   renderResume(request: RenderResumeRequest): Promise<RenderResult>;

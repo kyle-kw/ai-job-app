@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mockResume } from '$lib/mock-data';
-import { applyResumeRebase, buildResumeRebasePreview } from '$lib/resume-rebase';
+import { mockResume } from '#lib/mock-data';
+import { applyResumeRebase, buildResumeRebasePreview } from '#lib/resume-rebase';
 
 describe('resume variant rebase', () => {
   it('automatically takes untouched master fields and asks for true conflicts', () => {

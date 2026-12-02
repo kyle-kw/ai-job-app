@@ -366,6 +366,17 @@ pub fn list_resume_variants(
 }
 
 #[tauri::command]
+pub fn get_resume_variant_for_job(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<Option<ResumeVariantSummary>, String> {
+    Ok(state
+        .db
+        .get_resume_variant_for_job(&job_id)?
+        .map(|variant| variant.summary))
+}
+
+#[tauri::command]
 pub fn get_resume_variant(
     state: State<'_, AppState>,
     variant_id: String,
@@ -470,7 +481,7 @@ pub async fn generate_greeting(
     job_id: String,
 ) -> Result<String, String> {
     distribution::require_privacy(&state)?;
-    let mut job = state
+    let job = state
         .db
         .get_job(&job_id)?
         .ok_or_else(|| "岗位不存在。".to_string())?;
@@ -500,8 +511,9 @@ pub async fn generate_greeting(
     if greeting.chars().count() > 60 {
         greeting = greeting.chars().take(60).collect();
     }
-    job.greeting = Some(greeting.clone());
-    state.db.save_job(&job)?;
+    state
+        .db
+        .update_job(&job_id, |job| job.greeting = Some(greeting.clone()))?;
     Ok(greeting)
 }
 

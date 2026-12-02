@@ -1,7 +1,8 @@
 <script lang="ts">
   import { BarChart3, BriefcaseBusiness, FileText, Home, Settings2, Sparkles } from 'lucide-svelte';
-  import { page } from '$app/stores';
-  import { jobsBrowseHref } from '$lib/jobs-browse-cache';
+  import { page } from '$app/state';
+  import { jobsBrowseHref } from '#lib/jobs-browse-cache';
+  import { toStore } from 'svelte/store';
 
   const nav = [
     { href: '/', label: '首页', icon: Home },
@@ -10,8 +11,9 @@
     { href: '/resume', label: '简历', icon: FileText }
   ];
 
-  const active = (href: string) =>
-    href === '/' ? $page.url.pathname === '/' : $page.url.pathname.startsWith(href);
+  const pathname = toStore(() => page.url.pathname);
+  const active = (path: string, href: string) =>
+    href === '/' ? path === '/' : path.startsWith(href);
 </script>
 
 <aside
@@ -36,12 +38,16 @@
       <a
         href={item.href === '/jobs' ? $jobsBrowseHref : item.href}
         aria-label={item.label}
-        aria-current={active(item.href) ? 'page' : undefined}
+        aria-current={active($pathname, item.href) ? 'page' : undefined}
         title={item.label}
-        class:active={active(item.href)}
+        class:active={active($pathname, item.href)}
         class="nav-item flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition"
       >
-        <svelte:component this={item.icon} size={18} strokeWidth={active(item.href) ? 2.25 : 1.8} />
+        <svelte:component
+          this={item.icon}
+          size={18}
+          strokeWidth={active($pathname, item.href) ? 2.25 : 1.8}
+        />
         <span class="nav-copy">{item.label}</span>
       </a>
     {/each}
@@ -63,12 +69,12 @@
     <a
       href="/settings"
       aria-label="设置"
-      aria-current={active('/settings') ? 'page' : undefined}
+      aria-current={active($pathname, '/settings') ? 'page' : undefined}
       title="设置"
-      class:active={active('/settings')}
+      class:active={active($pathname, '/settings')}
       class="nav-item flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition"
     >
-      <Settings2 size={18} strokeWidth={active('/settings') ? 2.25 : 1.8} />
+      <Settings2 size={18} strokeWidth={active($pathname, '/settings') ? 2.25 : 1.8} />
       <span class="nav-copy">设置</span>
     </a>
   </div>

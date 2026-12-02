@@ -1,4 +1,4 @@
-import type { ScrapeRun } from '$lib/types';
+import type { ScrapeRun } from '#lib/types';
 
 function startedAtMillis(run: ScrapeRun): number {
   const value = Date.parse(run.startedAt);

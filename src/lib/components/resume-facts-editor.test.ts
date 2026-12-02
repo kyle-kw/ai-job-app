@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mockResume } from '$lib/mock-data';
+import { mockResume } from '#lib/mock-data';
 import ResumeFactsEditor from './ResumeFactsEditor.svelte';
 
 function renderEditor(

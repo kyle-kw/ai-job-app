@@ -3,6 +3,12 @@ use super::*;
 impl Database {
     pub fn active_resume(&self) -> Result<Option<ResumeProfile>, String> {
         let connection = self.connect()?;
+        Self::active_resume_in(&connection)
+    }
+
+    pub(super) fn active_resume_in(
+        connection: &Connection,
+    ) -> Result<Option<ResumeProfile>, String> {
         let json = connection
             .query_row("SELECT payload_json FROM resume_profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1", [], |row| row.get::<_, String>(0))
             .optional()
@@ -241,13 +247,25 @@ impl Database {
     ) -> Result<ResumeVariantDetail, String> {
         // Creation is idempotent per job. Reopening an existing variant must not depend on the
         // current master resume, so the expected version only applies to the initial clone below.
-        if let Some(existing) = self.get_resume_variant_for_job(job_id)? {
-            return Ok(existing);
-        }
         let mut connection = self.connect()?;
         let transaction = connection
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;
+        let existing_id: Option<String> = transaction
+            .query_row(
+                "SELECT id FROM resume_variants WHERE job_id=?1",
+                [job_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        if let Some(id) = existing_id {
+            drop(transaction);
+            drop(connection);
+            return self
+                .get_resume_variant(&id)?
+                .ok_or_else(|| "variant_not_found: 岗位版本已被删除。".to_string());
+        }
         let (job_title, company): (String, String) = transaction
             .query_row(
                 "SELECT title,company FROM jobs WHERE id=?1",
@@ -287,6 +305,7 @@ impl Database {
             params![uuid::Uuid::new_v4().to_string(), id, now, job_id, payload],
         ).map_err(|error| error.to_string())?;
         transaction.commit().map_err(|error| error.to_string())?;
+        drop(connection);
         self.get_resume_variant(&id)?
             .ok_or_else(|| "storage_error: 岗位版本创建后无法读取。".into())
     }

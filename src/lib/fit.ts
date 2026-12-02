@@ -25,6 +25,18 @@ export function normalizedOverall(dimensions: FitDimension[]): {
   };
 }
 
+export function effectiveFitScore(
+  fit?: Pick<FitReport, 'overallScore' | 'cacheStatus'> | null
+): number | null {
+  return fit &&
+    fit.cacheStatus !== 'stale' &&
+    fit.cacheStatus !== 'legacy' &&
+    fit.overallScore >= 0 &&
+    fit.overallScore <= 100
+    ? fit.overallScore
+    : null;
+}
+
 export function verdictFor(score: number): FitReport['verdict'] {
   if (score >= 75) return 'strong';
   if (score >= 60) return 'good';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { shouldStartAutomaticUpdateCheck } from '$lib/update-policy';
-import type { AppSettings } from '$lib/types';
+import { shouldStartAutomaticUpdateCheck } from '#lib/update-policy';
+import type { AppSettings } from '#lib/types';
 
 const settings: AppSettings = {
   theme: 'system',

@@ -1,11 +1,11 @@
 use crate::analytics;
 use crate::models::{
-    AiProviderConfig, AppSettings, BossProfileState, InterviewPreparation, Job, JobFilterOptions,
-    JobFilterSkillOption, JobOption, JobPage, JobQuery, ReportCompetitivenessAnalysis,
-    ReportKeyword, ResumeCommitResult, ResumeCoverageReport, ResumeEducation, ResumeProfile,
-    ResumeRebaseChange, ResumeRebasePreview, ResumeRebaseResolution, ResumeVariantCommitResult,
-    ResumeVariantDetail, ResumeVariantSummary, ResumeVersionDetail, ResumeVersionSummary,
-    ScrapeRun, SearchSpec, TaskRun,
+    AiProviderConfig, AppSettings, BossProfileState, InterviewPreparation, Job, JobApplication,
+    JobApplicationStatus, JobFilterOptions, JobFilterSkillOption, JobOption, JobPage, JobQuery,
+    ReportCompetitivenessAnalysis, ReportKeyword, ResumeCommitResult, ResumeCoverageReport,
+    ResumeEducation, ResumeProfile, ResumeRebaseChange, ResumeRebasePreview,
+    ResumeRebaseResolution, ResumeVariantCommitResult, ResumeVariantDetail, ResumeVariantSummary,
+    ResumeVersionDetail, ResumeVersionSummary, ScrapeRun, SearchSpec, TaskRun,
 };
 use crate::time;
 use base64::Engine;
@@ -25,7 +25,20 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 mod providers;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 8;
+pub const CURRENT_SCHEMA_VERSION: i64 = 10;
+
+// The first bound parameter is the current resume/model context, shared by all job queries.
+const SCORED_JOBS_SQL: &str = "WITH scored_jobs AS (
+    SELECT jobs.*, CASE WHEN fit_context_hash=?1 AND fit_result_job_hash=fit_job_hash
+        AND fit_score BETWEEN 0 AND 100
+        THEN fit_score END AS effective_fit_score
+    FROM jobs
+)";
+const JOB_WITH_APPLICATION_SQL: &str = "CASE WHEN application_updated_at IS NOT NULL THEN
+    json_set(payload_json,'$.application',json_object('status',application_status,
+        'note',application_note,'updatedAt',application_updated_at))
+    ELSE payload_json END";
+const FIT_SORT_SQL: &str = "COALESCE(effective_fit_score,-1)";
 
 const HISTORICAL_KEYWORD_KEY: &str = "__historical_unclassified__";
 const HISTORICAL_KEYWORD_LABEL: &str = "历史未分类";
@@ -196,11 +209,11 @@ fn normalize_job_sort(value: &str) -> &'static str {
 
 fn job_order_by(sort: &str) -> String {
     match sort {
-        "recent" => "last_seen DESC,COALESCE(fit_score,0) DESC,id ASC".into(),
+        "recent" => format!("last_seen DESC,{FIT_SORT_SQL} DESC,id ASC"),
         "salary-desc" => format!(
-            "({JOB_SALARY_SORT_SQL} IS NULL) ASC,{JOB_SALARY_SORT_SQL} DESC,COALESCE(fit_score,0) DESC,last_seen DESC,id ASC"
+            "({JOB_SALARY_SORT_SQL} IS NULL) ASC,{JOB_SALARY_SORT_SQL} DESC,{FIT_SORT_SQL} DESC,last_seen DESC,id ASC"
         ),
-        _ => "COALESCE(fit_score,0) DESC,last_seen DESC,id ASC".into(),
+        _ => format!("{FIT_SORT_SQL} DESC,last_seen DESC,id ASC"),
     }
 }
 
@@ -240,6 +253,7 @@ impl JobQueryMetadata {
 #[derive(Debug, Serialize, Deserialize)]
 struct JobCursor {
     sort: String,
+    fit_context: Option<String>,
     score: i64,
     last_seen: String,
     salary_mid: Option<f64>,
@@ -310,18 +324,19 @@ fn upsert_job_in_transaction(
     }
     let payload = serde_json::to_string(&job).map_err(|error| error.to_string())?;
     let meta = JobQueryMetadata::from_job(&job);
+    let job_hash = crate::assistant::fit_job_hash(&job);
     transaction
         .execute(
-            r#"INSERT INTO jobs(id,source,external_key,fingerprint,title,company,location,first_seen,last_seen,payload_json,search_text,salary_min,salary_max,company_scale_code,city,query_is_new,fit_score,has_description,has_structured_details)
-               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+            r#"INSERT INTO jobs(id,source,external_key,fingerprint,title,company,location,first_seen,last_seen,payload_json,search_text,salary_min,salary_max,company_scale_code,city,query_is_new,fit_score,has_description,has_structured_details,fit_job_hash)
+               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
                ON CONFLICT(source, external_key) DO UPDATE SET
                  fingerprint=excluded.fingerprint, title=excluded.title, company=excluded.company,
                  location=excluded.location,last_seen=excluded.last_seen,payload_json=excluded.payload_json,
                  search_text=excluded.search_text,salary_min=excluded.salary_min,salary_max=excluded.salary_max,
                  company_scale_code=excluded.company_scale_code,city=excluded.city,query_is_new=excluded.query_is_new,
                  fit_score=excluded.fit_score,has_description=excluded.has_description,
-                 has_structured_details=excluded.has_structured_details"#,
-            params![job.id,job.source,external_key,fingerprint,job.title,job.company,job.location,job.first_seen,job.last_seen,payload,meta.search_text,meta.salary_min,meta.salary_max,meta.company_scale_code,meta.city,meta.is_new,meta.fit_score,meta.has_description,meta.has_structured_details],
+                 has_structured_details=excluded.has_structured_details,fit_job_hash=excluded.fit_job_hash"#,
+            params![job.id,job.source,external_key,fingerprint,job.title,job.company,job.location,job.first_seen,job.last_seen,payload,meta.search_text,meta.salary_min,meta.salary_max,meta.company_scale_code,meta.city,meta.is_new,meta.fit_score,meta.has_description,meta.has_structured_details,job_hash],
         )
         .map_err(|error| error.to_string())?;
     if let Some(run_id) = scrape_run_id {
@@ -442,9 +457,10 @@ fn mark_latest_new_jobs(connection: &Connection, jobs: &mut [Job]) -> Result<(),
 fn job_query_where(
     query: &JobQuery,
     include_cursor: bool,
+    fit_context: Option<&str>,
 ) -> Result<(String, Vec<SqlValue>), String> {
     let mut conditions = vec!["1=1".to_string()];
-    let mut values = Vec::<SqlValue>::new();
+    let mut values = vec![fit_context.map(String::from).into()];
     let text = query.query.trim().to_lowercase();
     if !text.is_empty() {
         push_job_condition(
@@ -454,11 +470,19 @@ fn job_query_where(
             escaped_like_pattern(&text).into(),
         );
     }
+    if let Some(status) = query.application_status {
+        push_job_condition(
+            &mut conditions,
+            &mut values,
+            "application_status=?",
+            status.as_str().to_string().into(),
+        );
+    }
     if query.min_score > 0 {
         push_job_condition(
             &mut conditions,
             &mut values,
-            "COALESCE(fit_score,0)>=?",
+            "effective_fit_score>=?",
             query.min_score.into(),
         );
     }
@@ -570,6 +594,9 @@ fn job_query_where(
             if cursor.sort != sort {
                 return Err("Job page cursor does not match the requested sort.".into());
             }
+            if cursor.fit_context.as_deref() != fit_context {
+                return Err("fit_context_changed: 匹配条件已更新，请重新加载岗位列表。".into());
+            }
             conditions.push(job_cursor_condition(&mut values, cursor, sort)?);
         }
     }
@@ -592,7 +619,7 @@ fn job_cursor_condition(
         let score_equal = bind(cursor.score.into());
         let id_after = bind(cursor.id.into());
         return Ok(format!(
-            "(last_seen<?{seen_less} OR (last_seen=?{seen_equal} AND (COALESCE(fit_score,0)<?{score_less} OR (COALESCE(fit_score,0)=?{score_equal} AND id>?{id_after}))))"
+            "(last_seen<?{seen_less} OR (last_seen=?{seen_equal} AND ({FIT_SORT_SQL}<?{score_less} OR ({FIT_SORT_SQL}=?{score_equal} AND id>?{id_after}))))"
         ));
     }
     if sort == "salary-desc" {
@@ -602,7 +629,7 @@ fn job_cursor_condition(
         let seen_equal = bind(cursor.last_seen.into());
         let id_after = bind(cursor.id.into());
         let ties = format!(
-            "COALESCE(fit_score,0)<?{score_less} OR (COALESCE(fit_score,0)=?{score_equal} AND (last_seen<?{seen_less} OR (last_seen=?{seen_equal} AND id>?{id_after})))"
+            "{FIT_SORT_SQL}<?{score_less} OR ({FIT_SORT_SQL}=?{score_equal} AND (last_seen<?{seen_less} OR (last_seen=?{seen_equal} AND id>?{id_after})))"
         );
         return Ok(if let Some(salary_mid) = cursor.salary_mid {
             let salary_less = bind(salary_mid.into());
@@ -620,7 +647,7 @@ fn job_cursor_condition(
     let seen_equal = bind(cursor.last_seen.into());
     let id_after = bind(cursor.id.into());
     Ok(format!(
-        "(COALESCE(fit_score,0)<?{score_less} OR (COALESCE(fit_score,0)=?{score_equal} AND (last_seen<?{seen_less} OR (last_seen=?{seen_equal} AND id>?{id_after}))))"
+        "({FIT_SORT_SQL}<?{score_less} OR ({FIT_SORT_SQL}=?{score_equal} AND (last_seen<?{seen_less} OR (last_seen=?{seen_equal} AND id>?{id_after}))))"
     ))
 }
 
@@ -1180,6 +1207,7 @@ mod tests {
             greeting: None,
             patches: vec![],
             structured_details: None,
+            application: None,
         }
     }
 
@@ -1925,6 +1953,7 @@ mod tests {
             progress: 0,
             message: String::new(),
             recoverable_error: None,
+            fit_batch_result: None,
             created_at: now.clone(),
             updated_at: now.clone(),
             logs: vec![],
@@ -1946,21 +1975,31 @@ mod tests {
         let mut high_score = job("high-score", "20-30K");
         high_score.last_seen = "2026-07-17".into();
         high_score.skills = vec!["Python".into()];
-        high_score.fit = Some(fit(90));
-        db.upsert_job(high_score).unwrap();
+        db.upsert_job(high_score.clone()).unwrap();
 
         let mut high_salary = job("high-salary", "50-70K");
         high_salary.last_seen = "2026-07-18".into();
         high_salary.experience = "5-10年".into();
         high_salary.skills = vec!["Python".into(), "RAG".into()];
-        high_salary.fit = Some(fit(70));
-        db.upsert_job(high_salary).unwrap();
+        db.upsert_job(high_salary.clone()).unwrap();
 
         let mut unknown_salary = job("unknown-salary", "面议");
         unknown_salary.last_seen = "2026-07-19".into();
         unknown_salary.skills = vec!["Rust".into()];
-        unknown_salary.fit = Some(fit(95));
-        db.upsert_job(unknown_salary).unwrap();
+        db.upsert_job(unknown_salary.clone()).unwrap();
+
+        let resume = resume(vec![]);
+        db.save_resume(&resume).unwrap();
+        let context = crate::assistant::fit_context_hash(&resume, None);
+        for (job, score) in [(&high_score, 90), (&high_salary, 70), (&unknown_salary, 95)] {
+            db.save_job_fit(
+                &job.id,
+                fit(score),
+                &crate::assistant::fit_job_hash(job),
+                &context,
+            )
+            .unwrap();
+        }
 
         let ids_for = |sort: &str| {
             db.list_jobs_page(&JobQuery {
@@ -2003,6 +2042,156 @@ mod tests {
         assert_eq!(options.experiences, vec!["3-5年", "5-10年"]);
         assert_eq!(options.skills[0].label, "Python");
         assert_eq!(options.skills[0].count, 2);
+    }
+
+    #[test]
+    fn effective_fit_and_application_filters_are_consistent_across_job_queries() {
+        let dir = tempdir().unwrap();
+        let db = Database::new(dir.path().join("test.db"));
+        db.initialize().unwrap();
+
+        let mut resume = resume(vec![]);
+        db.save_resume(&resume).unwrap();
+        let context = crate::assistant::fit_context_hash(&resume, None);
+        for index in 0..51 {
+            db.upsert_job(job(&format!("pending-{index}"), "20-30K"))
+                .unwrap();
+        }
+        let zero = job("zero", "10K");
+        let scored = job("scored", "10K");
+        let stale = job("stale", "10K");
+        for (job, score) in [(&zero, 0), (&scored, 75), (&stale, 95)] {
+            db.upsert_job(job.clone()).unwrap();
+            let mut result = fit(score);
+            result.input_hash = crate::assistant::fit_input_hash(job, &resume, None);
+            db.save_job_fit(
+                &job.id,
+                result,
+                &crate::assistant::fit_job_hash(job),
+                &context,
+            )
+            .unwrap();
+        }
+        db.update_job(&stale.id, |job| {
+            job.structured_details = Some(crate::models::JobStructuredDetails {
+                requirements: vec!["Updated requirements".into()],
+                ..Default::default()
+            });
+        })
+        .unwrap();
+        let application = db
+            .set_job_application(&scored.id, JobApplicationStatus::Applied, "等待面试".into())
+            .unwrap();
+        db.upsert_job(scored.clone()).unwrap();
+        let saved = db
+            .get_job(&scored.id)
+            .unwrap()
+            .unwrap()
+            .application
+            .unwrap();
+        assert_eq!(saved.note, application.note);
+        let backup_path = dir.path().join("tracking.aijobbackup");
+        db.backup_to(&backup_path).unwrap();
+        let backup = Database::new(backup_path);
+        assert_eq!(
+            backup
+                .get_job(&scored.id)
+                .unwrap()
+                .unwrap()
+                .application
+                .unwrap()
+                .note,
+            application.note
+        );
+        {
+            let connection = backup.connect().unwrap();
+            connection
+                .execute_batch(
+                    "ALTER TABLE jobs DROP COLUMN fit_job_hash;
+                 ALTER TABLE jobs DROP COLUMN fit_result_job_hash;
+                 ALTER TABLE jobs DROP COLUMN fit_context_hash;
+                 DELETE FROM schema_migrations WHERE version=9;",
+                )
+                .unwrap();
+        }
+        backup.initialize().unwrap();
+        assert_eq!(
+            backup
+                .get_job(&scored.id)
+                .unwrap()
+                .unwrap()
+                .fit
+                .unwrap()
+                .cache_status,
+            "fresh"
+        );
+        assert_eq!(
+            backup
+                .get_job(&stale.id)
+                .unwrap()
+                .unwrap()
+                .fit
+                .unwrap()
+                .cache_status,
+            "stale"
+        );
+
+        let page = db.list_jobs_page(&JobQuery::default()).unwrap();
+        assert_eq!(page.items[0].id, scored.id);
+        assert_eq!(page.items[1].id, zero.id);
+        let next_cursor = page.next_cursor;
+        let second = db
+            .list_jobs_page(&JobQuery {
+                cursor: next_cursor.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page.items.len() + second.items.len(), 54);
+        assert_eq!(
+            db.get_job(&stale.id)
+                .unwrap()
+                .unwrap()
+                .fit
+                .unwrap()
+                .cache_status,
+            "stale"
+        );
+
+        let query = JobQuery {
+            min_score: 70,
+            application_status: Some(JobApplicationStatus::Applied),
+            ..Default::default()
+        };
+        let page = db.list_jobs_page(&query).unwrap();
+        assert_eq!(page.total, 1);
+        assert!(page.items[0].application.is_some());
+        assert_eq!(
+            db.job_ids_for_query(&query).unwrap(),
+            vec![scored.id.clone()]
+        );
+        let export = db.jobs_for_query(&query).unwrap();
+        assert_eq!(export[0].id, scored.id);
+        assert!(export[0].application.is_none());
+
+        resume.version += 1;
+        db.save_resume(&resume).unwrap();
+        assert_eq!(db.list_jobs_page(&query).unwrap().total, 0);
+        assert!(db.job_ids_for_query(&query).unwrap().is_empty());
+        assert!(db.jobs_for_query(&query).unwrap().is_empty());
+        assert!(db
+            .list_jobs_page(&JobQuery {
+                cursor: next_cursor,
+                ..Default::default()
+            })
+            .is_err());
+        assert!(db
+            .save_job_fit(
+                &scored.id,
+                fit(95),
+                &crate::assistant::fit_job_hash(&scored),
+                &context
+            )
+            .is_err());
     }
 
     #[test]
@@ -2131,6 +2320,7 @@ mod tests {
             progress: 0,
             message: String::new(),
             recoverable_error: None,
+            fit_batch_result: None,
             created_at: now.clone(),
             updated_at: now.clone(),
             logs: vec![],
@@ -2245,7 +2435,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let db = Database::new(dir.path().join("test.db"));
         db.initialize().unwrap();
-        assert!(db.save_job(&job("missing", "20K")).is_err());
+        assert!(db.update_job("missing", |_| {}).is_err());
 
         let initial = resume(vec![]);
         db.commit_resume(initial.clone(), 0, "test", "initial", None, None, None)

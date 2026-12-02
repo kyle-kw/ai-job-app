@@ -1,4 +1,11 @@
-import type { JobSort, ReportSalaryBand } from '$lib/types';
+import { effectiveFitScore } from '#lib/fit';
+import type {
+  FitReport,
+  JobApplication,
+  JobApplicationStatus,
+  JobSort,
+  ReportSalaryBand
+} from '#lib/types';
 
 export type SalaryFilterCode = '' | '402' | '403' | '404' | '405' | '406' | '407';
 export type CompanyScaleFilterCode = '' | '301' | '302' | '303' | '304' | '305' | '306';
@@ -28,6 +35,14 @@ export const COMPANY_SCALE_FILTER_OPTIONS: FilterOption<CompanyScaleFilterCode>[
   { value: '306', label: '10000 人以上' }
 ];
 
+export const JOB_APPLICATION_LABELS: Record<JobApplicationStatus, string> = {
+  untracked: '未跟进',
+  'to-apply': '待投递',
+  applied: '已投递',
+  interviewing: '面试中',
+  closed: '已结束'
+};
+
 interface NumericRange {
   min: number;
   max: number;
@@ -53,6 +68,7 @@ export interface LocalJobFilters {
   skills?: string[];
   experience?: string;
   salaryBand?: ReportSalaryBand;
+  applicationStatus?: JobApplicationStatus;
 }
 
 export interface FilterableJob {
@@ -65,7 +81,8 @@ export interface FilterableJob {
   experience?: string;
   description: string;
   isNew: boolean;
-  fit?: { overallScore: number } | null;
+  fit?: Pick<FitReport, 'overallScore' | 'cacheStatus'> | null;
+  application?: JobApplication | null;
 }
 
 export function jobCity(location: string): string {
@@ -152,8 +169,10 @@ export function filterJobs<T extends FilterableJob>(jobs: T[], filters: LocalJob
     const skills = new Set(job.skills.map((skill) => skill.trim().toLocaleLowerCase()));
     return (
       (!query || searchable.includes(query)) &&
-      (job.fit?.overallScore ?? 0) >= filters.minScore &&
+      (filters.minScore <= 0 || (effectiveFitScore(job.fit) ?? -1) >= filters.minScore) &&
       (!filters.onlyNew || job.isNew) &&
+      (!filters.applicationStatus ||
+        (job.application?.status ?? 'untracked') === filters.applicationStatus) &&
       matchesSalaryFilter(job.salary, filters.salary) &&
       matchesCompanyScaleFilter(job.companyScale, filters.companyScale) &&
       (!filters.city || jobCity(job.location) === filters.city) &&
@@ -171,7 +190,7 @@ export interface SortableJob extends FilterableJob {
 }
 
 const compareScore = (left: SortableJob, right: SortableJob) =>
-  (right.fit?.overallScore ?? 0) - (left.fit?.overallScore ?? 0);
+  (effectiveFitScore(right.fit) ?? -1) - (effectiveFitScore(left.fit) ?? -1);
 
 const compareLastSeen = (left: SortableJob, right: SortableJob) =>
   right.lastSeen.localeCompare(left.lastSeen);

@@ -1,9 +1,9 @@
 import { get } from 'svelte/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { mockSnapshot } from '$lib/mock-data';
+import { mockSnapshot } from '#lib/mock-data';
 
 const mocks = vi.hoisted(() => ({ bootstrap: vi.fn(), onTaskEvent: vi.fn() }));
-vi.mock('$lib/services/backend', () => ({
+vi.mock('#lib/services/backend', () => ({
   backend: { bootstrap: mocks.bootstrap, onTaskEvent: mocks.onTaskEvent }
 }));
 

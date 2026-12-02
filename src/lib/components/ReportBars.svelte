@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ReportBucket } from '$lib/types';
+  import type { ReportBucket } from '#lib/types';
 
   export let rows: ReportBucket[] = [];
   export let limit = 10;
