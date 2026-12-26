@@ -246,6 +246,17 @@ export const defaultProviders: AiProviderConfig[] = [
     isDefault: false,
     verified: false,
     visionVerified: false
+  },
+  {
+    id: 'provider-deepseek',
+    kind: 'deepseek',
+    name: 'DeepSeek 官方 API',
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-flash',
+    allowInsecureHttp: false,
+    isDefault: false,
+    verified: false,
+    visionVerified: false
   }
 ];
 

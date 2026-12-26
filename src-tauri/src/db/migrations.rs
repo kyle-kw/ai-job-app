@@ -128,9 +128,9 @@ impl Database {
         providers.retain(|provider| {
             provider.id != "provider-openrouter" && provider.kind != "openrouter"
         });
-        let custom_is_default = providers
-            .iter()
-            .any(|provider| provider.kind == "custom" && provider.is_default);
+        let other_is_default = providers.iter().any(|provider| {
+            matches!(provider.kind.as_str(), "custom" | "deepseek") && provider.is_default
+        });
         let mut xiaomi = providers
             .iter()
             .find(|provider| provider.id == "provider-xiaomi")
@@ -156,7 +156,7 @@ impl Database {
         }
         xiaomi.kind = "xiaomi".into();
         xiaomi.name = "默认模型 · 小米 MiMo".into();
-        xiaomi.is_default = !custom_is_default;
+        xiaomi.is_default = !other_is_default;
         providers.retain(|provider| provider.id != "provider-xiaomi");
         providers.insert(0, xiaomi);
         if !providers
@@ -164,6 +164,12 @@ impl Database {
             .any(|provider| provider.id == "provider-custom")
         {
             providers.push(default_custom_provider());
+        }
+        if !providers
+            .iter()
+            .any(|provider| provider.id == crate::deepseek::ID)
+        {
+            providers.push(crate::deepseek::preset());
         }
 
         transaction

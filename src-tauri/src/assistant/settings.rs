@@ -25,6 +25,11 @@ pub fn open_job_source(
 }
 
 #[tauri::command]
+pub fn open_deepseek_keys() -> Result<(), String> {
+    open_system_url("https://platform.deepseek.com/api_keys")
+}
+
+#[tauri::command]
 pub fn open_github_issues() -> Result<(), String> {
     open_system_url("https://github.com/kyle-kw/ai-job-app/issues")
 }

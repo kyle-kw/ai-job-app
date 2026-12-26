@@ -48,6 +48,7 @@
     ProviderTestResult
   } from '#lib/types';
 
+  const browserDemo = typeof window === 'undefined' || !window.__TAURI_INTERNALS__;
   let selectedId = '';
   let draft: AiProviderConfig | null = null;
   let apiKey = '';
@@ -103,10 +104,29 @@
     selectedId = id;
     const found = visibleProviders.find((provider) => provider.id === id);
     draft = found ? structuredClone(found) : null;
+    if (draft?.kind === 'deepseek' && !draft.verified && !$snapshot.readiness.ai) {
+      draft.isDefault = true;
+    }
     apiKey = '';
+    revealKey = false;
     result = null;
     resultMode = null;
     errorMessage = '';
+  }
+
+  function clearValidation() {
+    if (draft) draft.verified = false;
+    result = null;
+    resultMode = null;
+    errorMessage = '';
+  }
+
+  async function openDeepSeekKeys() {
+    try {
+      await backend.openDeepSeekKeys();
+    } catch {
+      errorMessage = '无法打开浏览器，请访问 https://platform.deepseek.com/api_keys';
+    }
   }
 
   function showToast(message: string) {
@@ -128,7 +148,10 @@
     resultMode = null;
     errorMessage = '';
     try {
-      result = await backend.testProvider({ ...draft, apiKey: apiKey || undefined });
+      result = await backend.testProvider({
+        ...draft,
+        apiKey: (draft.kind === 'deepseek' ? apiKey.trim() : apiKey) || undefined
+      });
       resultMode = 'test';
       if (result.ok) {
         showToast('连接测试通过，配置尚未保存');
@@ -147,12 +170,16 @@
     resultMode = null;
     errorMessage = '';
     try {
-      const saved = await backend.saveProvider({ ...draft, apiKey: apiKey || undefined });
+      const saved = await backend.saveProvider({
+        ...draft,
+        apiKey: (draft.kind === 'deepseek' ? apiKey.trim() : apiKey) || undefined
+      });
       result = saved.testResult;
       resultMode = 'saved';
       await refresh();
       syncDraft();
       apiKey = '';
+      revealKey = false;
       showToast('模型配置已验证并保存');
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error);
@@ -309,6 +336,7 @@
       clearConfirmation = null;
       if (shouldReloadAfterClear(clearResult)) {
         await refresh();
+        if (scope === 'modelKeys') selectProvider(selectedId);
         await loadDistributionInfo();
       }
     } catch (error) {
@@ -319,7 +347,11 @@
   }
 
   const providerNote = (kind: string) =>
-    kind === 'xiaomi' ? '内置默认模型预设，使用你自己的 API Key' : '连接任意 OpenAI 兼容服务';
+    kind === 'deepseek'
+      ? '直连 DeepSeek 开放平台，使用独立的 API Key。'
+      : kind === 'xiaomi'
+        ? '使用你自己的小米 MiMo API Key'
+        : '连接任意 OpenAI 兼容服务';
   const skills = [
     ['resume-extraction', '1.2.0', '文本、DOCX 表格与扫描 PDF 的可追溯提取'],
     ['job-detail-extraction', '1.0.0', '岗位、公司与工商信息结构化提取'],
@@ -428,24 +460,34 @@
               class:selected={selectedId === provider.id}
               class="provider-row flex w-full items-center gap-3 rounded-xl border p-3 text-left transition"
               style="border-color: var(--line);"
+              disabled={testing || saving}
+              aria-pressed={selectedId === provider.id}
               on:click={() => selectProvider(provider.id)}
             >
               <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-panel"
-                >{#if provider.kind === 'xiaomi'}<Sparkles size={17} />{:else}<Code2
+                >{#if provider.kind !== 'custom'}<Sparkles size={17} />{:else}<Code2
                     size={17}
                   />{/if}</span
               >
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                   <p class="truncate text-sm font-semibold">
-                    {provider.kind === 'xiaomi' ? '默认模型' : '自定义模型'}
+                    {provider.kind === 'deepseek'
+                      ? 'DeepSeek 官方 API'
+                      : provider.kind === 'xiaomi'
+                        ? '小米 MiMo'
+                        : '自定义模型'}
                   </p>
                   {#if provider.verified}<Check size={13} class="text-success" />{/if}
                 </div>
                 <p class="mt-0.5 truncate text-[11px] body-muted">
-                  {provider.name}{provider.isDefault ? ' · 当前默认' : ''}{provider.visionVerified
-                    ? ' · 支持扫描件'
-                    : ''}
+                  {provider.kind === 'deepseek'
+                    ? provider.model
+                    : provider.kind === 'xiaomi'
+                      ? '开发预设'
+                      : provider.name}{provider.isDefault
+                    ? ' · 当前默认'
+                    : ''}{provider.visionVerified ? ' · 支持扫描件' : ''}
                 </p>
               </div>
               <ChevronRight size={15} class="body-muted" />
@@ -482,13 +524,45 @@
                 ><ShieldCheck size={13} />已通过结构化输出测试</span
               >{/if}
           </div>
-          <div class="max-w-[690px] space-y-5">
+          <fieldset
+            class="min-w-0 max-w-[690px] space-y-5"
+            disabled={testing || saving}
+            on:input={clearValidation}
+            on:change={clearValidation}
+          >
+            {#if draft.kind === 'deepseek'}
+              <div
+                class="rounded-xl border p-3 text-xs leading-5"
+                style="background: var(--brand-faint); border-color: var(--line);"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <strong>DeepSeek 开放平台</strong>
+                  <button
+                    type="button"
+                    class="btn-ghost text-xs text-brand"
+                    on:click={openDeepSeekKeys}>获取 API Key <ChevronRight size={14} /></button
+                  >
+                </div>
+                {#if browserDemo}
+                  <p class="text-warning">
+                    浏览器仅模拟连接，请使用测试字符。验证真实密钥请打开桌面应用。
+                  </p>
+                {:else}
+                  <p class="body-muted">
+                    测试和保存都会请求官方
+                    API，可能产生费用。可直接验证并保存。验证只发送测试样例，不发送简历或岗位。
+                  </p>
+                {/if}
+              </div>
+            {/if}
             <label
               ><span class="label">API Key</span>
               <div class="relative">
                 <KeyRound size={15} class="absolute left-3 top-3 body-muted" /><input
                   class="input pl-9 pr-11"
                   type={revealKey ? 'text' : 'password'}
+                  autocomplete="off"
+                  spellcheck="false"
                   bind:value={apiKey}
                   placeholder={draft.apiKeyRef ? '已安全保存；留空则保持不变' : '粘贴你的 API Key'}
                 /><button
@@ -506,6 +580,7 @@
             <label
               ><span class="label">Base URL</span><input
                 class="input"
+                readonly={draft.kind === 'deepseek'}
                 bind:value={draft.baseUrl}
                 placeholder="https://api.example.com/v1"
               />
@@ -531,12 +606,16 @@
             {/if}
             <div class="grid grid-cols-2 gap-4">
               <label
-                ><span class="label">模型</span><input
-                  class="input"
-                  bind:value={draft.model}
-                  placeholder="模型名称"
-                /></label
-              ><label
+                ><span class="label">模型</span>
+                {#if draft.kind === 'deepseek'}
+                  <select class="select" bind:value={draft.model}>
+                    <option value="deepseek-flash">Flash · 文本和图片</option>
+                    <option value="deepseek-v4-pro">V4 Pro · 仅文本</option>
+                  </select>
+                {:else}
+                  <input class="input" bind:value={draft.model} placeholder="模型名称" />
+                {/if}
+              </label><label
                 ><span class="label">设为默认</span><select
                   class="select"
                   bind:value={draft.isDefault}
@@ -544,7 +623,8 @@
                 ></label
               >
               <label
-                ><span class="label">推理强度</span><select
+                ><span class="label">{draft.kind === 'deepseek' ? '思考模式' : '推理强度'}</span
+                ><select
                   class="select"
                   value={draft.reasoningEffort ?? ''}
                   on:change={(event) => {
@@ -553,13 +633,20 @@
                     draft = { ...draft, reasoningEffort: value ? value : null };
                   }}
                 >
-                  <option value="">default</option>
-                  <option value="low">low</option>
-                  <option value="medium">medium</option>
-                  <option value="high">high</option>
-                  <option value="xhigh">xhigh</option>
-                  <option value="max">max</option>
-                  <option value="ultra">ultra</option>
+                  {#if draft.kind === 'deepseek'}
+                    <option value="">关闭 · 快速响应</option>
+                    <option value="low">低 · low</option>
+                    <option value="high">高 · high</option>
+                    <option value="max">最高 · max</option>
+                  {:else}
+                    <option value="">default</option>
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                    <option value="xhigh">xhigh</option>
+                    <option value="max">max</option>
+                    <option value="ultra">ultra</option>
+                  {/if}
                 </select></label
               >
               <label
@@ -569,6 +656,7 @@
                   min="0.01"
                   max="1"
                   step="0.01"
+                  disabled={draft.kind === 'deepseek' && !!draft.reasoningEffort}
                   placeholder="default (0.2)"
                   value={draft.temperature ?? ''}
                   on:change={(event) => {
@@ -598,7 +686,7 @@
                   min="1000"
                   max="64000"
                   step="100"
-                  placeholder="default (3000)"
+                  placeholder={draft.kind === 'deepseek' ? '默认 8192' : 'default (3000)'}
                   value={draft.maxTokens ?? ''}
                   on:change={(event) => {
                     if (!draft) return;
@@ -622,11 +710,21 @@
               >
             </div>
             <p class="text-[11px] body-muted">
-              推理强度仅对支持 reasoning 的模型有效（如 GPT-5.6）。选
-              <code>default</code> 时不传该参数；选中具体级别后请求会发送
-              <code>reasoning_effort</code> 且不再附带 <code>temperature</code>。Temperature / Max
-              tokens 留空表示使用默认（0.2 / 3000）；填写时 Temperature 范围 (0, 1]，Max tokens 范围
-              [1000, 64000]。
+              {#if draft.kind === 'deepseek'}
+                {draft.model === 'deepseek-flash'
+                  ? 'Flash 会额外用一张内置图片测试扫描件识别能力。'
+                  : 'V4 Pro 不会发送图片，扫描件请改用 Flash。'}
+                开启思考会增加耗时和用量，此时不发送 Temperature。Max tokens 范围为 1000–64000。
+                {#if !draft.isDefault}<strong class="text-warning"
+                    >保存后仍使用原默认服务。要使用 DeepSeek，请将“设为默认”改为“是”。</strong
+                  >{/if}
+              {:else}
+                推理强度仅对支持 reasoning 的模型有效（如 GPT-5.6）。选
+                <code>default</code> 时不传该参数；选中具体级别后请求会发送
+                <code>reasoning_effort</code> 且不再附带 <code>temperature</code>。Temperature / Max
+                tokens 留空表示使用默认（0.2 / 3000）；填写时 Temperature 范围 (0, 1]，Max tokens
+                范围 [1000, 64000]。
+              {/if}
             </p>
 
             {#if result}<div
@@ -650,7 +748,7 @@
                     </p>{:else if result.ok && resultMode === 'saved'}<p
                       class="mt-1 text-[11px] text-success"
                     >
-                      配置已保存并生效。
+                      {draft.isDefault ? '配置已保存并生效。' : '配置已保存，未设为默认。'}
                     </p>{/if}
                 </div>
               </div>{/if}
@@ -668,7 +766,7 @@
                   saving ||
                   !draft.baseUrl ||
                   !draft.model ||
-                  (!apiKey && !draft.apiKeyRef) ||
+                  (!apiKey.trim() && !draft.apiKeyRef) ||
                   (draft.baseUrl.trim().toLowerCase().startsWith('http://') &&
                     !draft.allowInsecureHttp)}
                 on:click={test}><TestTube2 size={15} />{testing ? '正在测试…' : '测试连接'}</button
@@ -678,14 +776,14 @@
                   testing ||
                   !draft.baseUrl ||
                   !draft.model ||
-                  (!apiKey && !draft.apiKeyRef) ||
+                  (!apiKey.trim() && !draft.apiKeyRef) ||
                   (draft.baseUrl.trim().toLowerCase().startsWith('http://') &&
                     !draft.allowInsecureHttp)}
                 on:click={saveProvider}
                 ><Save size={15} />{saving ? '正在验证并保存…' : '验证并保存'}</button
               >
             </div>
-          </div>
+          </fieldset>
         </div>
       {/if}
     </div>

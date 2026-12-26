@@ -18,6 +18,77 @@ function readySnapshot() {
 }
 
 describe('settings page', () => {
+  it('connects to DeepSeek with a fixed URL, model-specific controls and isolated key', async () => {
+    snapshot.set(readySnapshot());
+    const keys = vi.spyOn(backend, 'openDeepSeekKeys').mockResolvedValue();
+    const testProvider = vi.spyOn(backend, 'testProvider').mockResolvedValue({
+      ok: true,
+      message: '连接成功',
+      latencyMs: 10,
+      structuredOutput: true,
+      visionSupported: false,
+      visionMessage: '仅文本'
+    });
+    render(SettingsPage);
+    await fireEvent.click(screen.getByRole('button', { name: /DeepSeek 官方 API/ }));
+    expect(screen.getByText(/浏览器仅模拟连接/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: '获取 API Key' }));
+    expect(keys).toHaveBeenCalledTimes(1);
+    expect(screen.getByDisplayValue('https://api.deepseek.com')).toHaveAttribute('readonly');
+    const testButton = screen.getByRole('button', { name: '测试连接' });
+    expect(testButton).toBeDisabled();
+    const input = screen.getByPlaceholderText('粘贴你的 API Key');
+    await fireEvent.input(input, { target: { value: '  dummy-key  ' } });
+    await fireEvent.change(screen.getByRole('combobox', { name: '模型' }), {
+      target: { value: 'deepseek-v4-pro' }
+    });
+    const thinking = screen.getByRole('combobox', { name: '思考模式' });
+    await fireEvent.change(thinking, { target: { value: 'high' } });
+    expect(screen.getByRole('spinbutton', { name: 'Temperature' })).toBeDisabled();
+    expect(screen.getByText(/V4 Pro 不会发送图片/)).toBeInTheDocument();
+    await fireEvent.click(testButton);
+    expect(testProvider).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'provider-deepseek',
+        kind: 'deepseek',
+        model: 'deepseek-v4-pro',
+        baseUrl: 'https://api.deepseek.com',
+        apiKey: 'dummy-key',
+        isDefault: true,
+        reasoningEffort: 'high'
+      })
+    );
+    expect(await screen.findByText('连接成功')).toBeInTheDocument();
+    await fireEvent.change(thinking, { target: { value: '' } });
+    expect(screen.queryByText('连接成功')).not.toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Temperature' })).toBeEnabled();
+    await fireEvent.click(screen.getByRole('button', { name: /自定义模型/ }));
+    expect(screen.getByPlaceholderText('粘贴你的 API Key')).toHaveValue('');
+    expect(screen.getByPlaceholderText('模型名称')).toBeInTheDocument();
+  });
+
+  it('keeps an existing verified default and reports a failed DeepSeek save', async () => {
+    const ready = readySnapshot();
+    ready.readiness.ai = true;
+    ready.providers[0].verified = true;
+    snapshot.set(ready);
+    const save = vi
+      .spyOn(backend, 'saveProvider')
+      .mockRejectedValue('DeepSeek（HTTP 401）：认证失败');
+    render(SettingsPage);
+    await fireEvent.click(screen.getByRole('button', { name: /DeepSeek 官方 API/ }));
+    expect(screen.getByText(/保存后仍使用原默认服务/)).toBeInTheDocument();
+    await fireEvent.input(screen.getByPlaceholderText('粘贴你的 API Key'), {
+      target: { value: 'invalid' }
+    });
+    await fireEvent.click(screen.getByRole('button', { name: '验证并保存' }));
+    expect(await screen.findByText(/HTTP 401/)).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ isDefault: false, model: 'deepseek-flash' })
+    );
+    expect(ready.providers[0].isDefault).toBe(true);
+  });
+
   it('opens GitHub Issues from the support action', async () => {
     snapshot.set(readySnapshot());
     const openGitHubIssues = vi.spyOn(backend, 'openGitHubIssues').mockResolvedValue();

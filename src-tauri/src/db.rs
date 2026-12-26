@@ -1880,6 +1880,73 @@ mod tests {
     }
 
     #[test]
+    fn deepseek_is_seeded_once_without_overriding_defaults_or_persisting_keys() {
+        let dir = tempdir().unwrap();
+        let db = Database::new(dir.path().join("deepseek.db"));
+        db.initialize().unwrap();
+        let mut custom = db.provider_by_id("provider-custom").unwrap().unwrap();
+        custom.is_default = true;
+        custom.verified = true;
+        custom.model = "existing".into();
+        db.save_provider(&custom).unwrap();
+        db.connect()
+            .unwrap()
+            .execute(
+                "DELETE FROM ai_providers WHERE id=?1",
+                [crate::deepseek::ID],
+            )
+            .unwrap();
+        db.initialize().unwrap();
+        assert_eq!(db.default_provider().unwrap().unwrap().id, custom.id);
+        let mut official = db.provider_by_id(crate::deepseek::ID).unwrap().unwrap();
+        assert!(!official.is_default && !official.verified);
+        official.model = crate::deepseek::PRO.into();
+        official.verified = true;
+        official.is_default = true;
+        official.reasoning_effort = Some("high".into());
+        official.api_key = Some("never-store-this".into());
+        official.api_key_ref = Some("keychain://provider-deepseek".into());
+        db.save_provider(&official).unwrap();
+        let stored: String = db
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT payload_json FROM ai_providers WHERE id=?1",
+                [crate::deepseek::ID],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!stored.contains("never-store-this"));
+        db.initialize().unwrap();
+        let current = db.default_provider().unwrap().unwrap();
+        assert_eq!(current.id, crate::deepseek::ID);
+        assert_eq!(current.model, crate::deepseek::PRO);
+        assert_eq!(current.reasoning_effort, official.reasoning_effort);
+        assert_eq!(current.api_key_ref, official.api_key_ref);
+        let providers = db.list_providers().unwrap();
+        assert_eq!(providers.iter().filter(|p| p.is_default).count(), 1);
+        assert_eq!(
+            providers
+                .iter()
+                .filter(|p| p.id == crate::deepseek::ID)
+                .count(),
+            1
+        );
+        assert_eq!(
+            db.provider_by_id(&custom.id).unwrap().unwrap().model,
+            custom.model
+        );
+        db.clear_provider_secret_references().unwrap();
+        assert!(db.default_provider().unwrap().is_none());
+        assert!(db
+            .provider_by_id(crate::deepseek::ID)
+            .unwrap()
+            .unwrap()
+            .api_key_ref
+            .is_none());
+    }
+
+    #[test]
     fn xiaomi_provider_defaults_and_migrates_to_mimo_v2_5() {
         let dir = tempdir().unwrap();
         let db = Database::new(dir.path().join("test.db"));

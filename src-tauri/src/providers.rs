@@ -9,6 +9,9 @@ fn with_existing_secret(
     mut provider: AiProviderConfig,
     existing: Option<&AiProviderConfig>,
 ) -> AiProviderConfig {
+    if provider.kind == "deepseek" {
+        provider.api_key = provider.api_key.map(|key| key.trim().to_owned());
+    }
     if provider
         .api_key
         .as_deref()
@@ -37,8 +40,9 @@ pub async fn test_provider(
     provider: AiProviderConfig,
 ) -> Result<ProviderTestResult, String> {
     distribution::require_privacy(&state)?;
+    crate::deepseek::validate(&provider)?;
     if !crate::provider_policy::provider_allowed(&provider) {
-        return Err("生产版本仅支持自定义 OpenAI 兼容模型配置。".into());
+        return Err("该模型预设或参数不可用，请检查服务地址和模型。".into());
     }
     let existing = state.db.provider_by_id(&provider.id)?;
     let candidate = with_existing_secret(provider, existing.as_ref());
@@ -54,8 +58,9 @@ pub async fn save_provider(
     if provider.kind == "openrouter" {
         return Err("OpenRouter 预设已移除，请使用自定义模型。".into());
     }
+    crate::deepseek::validate(&provider)?;
     if !crate::provider_policy::provider_allowed(&provider) {
-        return Err("生产版本仅支持自定义 OpenAI 兼容模型配置。".into());
+        return Err("该模型预设或参数不可用，请检查服务地址和模型。".into());
     }
     let existing = state.db.provider_by_id(&provider.id)?;
     let mut candidate = with_existing_secret(provider, existing.as_ref());

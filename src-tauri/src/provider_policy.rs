@@ -9,7 +9,9 @@ pub fn provider_allowed(provider: &AiProviderConfig) -> bool {
 }
 
 pub fn provider_allowed_for(provider: &AiProviderConfig, production: bool) -> bool {
-    provider.kind != "openrouter" && (!production || provider.kind == "custom")
+    provider.kind != "openrouter"
+        && (!production || matches!(provider.kind.as_str(), "custom" | "deepseek"))
+        && crate::deepseek::validate(provider).is_ok()
 }
 
 pub fn available_providers(providers: Vec<AiProviderConfig>) -> Vec<AiProviderConfig> {
@@ -81,6 +83,37 @@ mod tests {
         assert_eq!(providers.len(), 1);
         assert_eq!(providers[0].kind, "custom");
         assert!(providers[0].is_default);
+    }
+
+    #[test]
+    fn official_deepseek_is_available_in_both_modes_and_binds_secret_to_origin() {
+        for production in [true, false] {
+            let preset = crate::deepseek::preset();
+            assert!(provider_allowed_for(&preset, production));
+            for url in [
+                "http://api.deepseek.com",
+                "https://api.deepseek.com.example.org",
+                "https://api.deepseek.com/v1",
+                "https://api.deepseek.com?key=x",
+            ] {
+                let mut invalid = preset.clone();
+                invalid.base_url = url.into();
+                assert!(!provider_allowed_for(&invalid, production));
+                assert!(crate::llm::validate_base_url(&invalid).is_err());
+            }
+            let mut other = preset.clone();
+            other.kind = "custom".into();
+            assert!(!provider_allowed_for(&other, production));
+            let mut invalid = preset.clone();
+            invalid.id = "provider-custom".into();
+            assert!(!provider_allowed_for(&invalid, production));
+            invalid = preset.clone();
+            invalid.model = "unknown".into();
+            assert!(!provider_allowed_for(&invalid, production));
+            invalid = preset;
+            invalid.reasoning_effort = Some("unsupported".into());
+            assert!(!provider_allowed_for(&invalid, production));
+        }
     }
 
     #[test]

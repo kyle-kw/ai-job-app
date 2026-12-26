@@ -224,7 +224,14 @@ function mockFitKey(job: Job) {
       job.structuredDetails?.requirements
     ],
     resume: resume && [resume.id, resume.version, resume.preferences],
-    provider: provider && [provider.id, provider.baseUrl, provider.model]
+    provider: provider && [
+      provider.id,
+      provider.baseUrl,
+      provider.model,
+      provider.reasoningEffort,
+      provider.temperature,
+      provider.maxTokens
+    ]
   });
 }
 
@@ -252,6 +259,31 @@ function queryMockJobs(query: JobQuery) {
 }
 
 initializeMockFits();
+
+function mockConnection(provider: AiProviderConfig): ProviderTestResult {
+  const existing = mockState.providers.find((item) => item.id === provider.id);
+  const ok = Boolean(
+    (provider.apiKey?.trim() || existing?.apiKeyRef) && provider.baseUrl && provider.model
+  );
+  const official = provider.kind === 'deepseek';
+  const vision = ok && (!official || provider.model === 'deepseek-flash');
+  return {
+    ok,
+    message: ok
+      ? official
+        ? '浏览器模拟成功，未连接 DeepSeek'
+        : '连接成功，结构化输出正常'
+      : '请填写 API Key、Base URL 和模型名',
+    latencyMs: 684,
+    structuredOutput: ok,
+    visionSupported: vision,
+    visionMessage: vision
+      ? '图片识别能力正常'
+      : ok
+        ? 'V4 Pro 仅支持文本，扫描件请选择 Flash'
+        : '未通过图片识别测试'
+  };
+}
 
 export const browserBackend = {
   async bootstrap(): Promise<BootstrapSnapshot> {
@@ -1183,19 +1215,8 @@ export const browserBackend = {
     return { resume: structuredClone(restored), version: summary };
   },
   async saveProvider(provider: AiProviderConfig): Promise<ProviderSaveResult> {
-    const existing = mockState.providers.find((item) => item.id === provider.id);
-    const ok = Boolean(
-      (provider.apiKey || existing?.apiKeyRef) && provider.baseUrl && provider.model
-    );
-    if (!ok) throw new Error('请填写 API Key、Base URL 和模型名');
-    const testResult: ProviderTestResult = {
-      ok: true,
-      message: '连接成功，结构化输出正常',
-      latencyMs: 684,
-      structuredOutput: true,
-      visionSupported: true,
-      visionMessage: '图片识别能力正常'
-    };
+    const testResult = mockConnection(provider);
+    if (!testResult.ok) throw new Error(testResult.message);
     mockState.providers = mockState.providers.map((item) =>
       item.id === provider.id
         ? {
@@ -1203,7 +1224,7 @@ export const browserBackend = {
             apiKey: undefined,
             apiKeyRef: provider.apiKey ? `keychain://${provider.id}` : item.apiKeyRef,
             verified: true,
-            visionVerified: true,
+            visionVerified: testResult.visionSupported,
             lastTestedAt: new Date().toISOString(),
             lastTestError: null
           }
@@ -1211,28 +1232,17 @@ export const browserBackend = {
           ? { ...item, isDefault: false }
           : item
     );
-    mockState.readiness.ai = true;
+    mockState.readiness.ai = mockState.providers.some((item) => item.isDefault && item.verified);
     mockState.configuration.llm = {
-      state: 'ready',
-      message: '默认模型已验证。',
+      state: mockState.readiness.ai ? 'ready' : 'needs_setup',
+      message: mockState.readiness.ai ? '默认模型已验证。' : '请验证默认模型。',
       lastAttemptAt: new Date().toISOString()
     };
     return structuredClone({ providers: mockState.providers, testResult });
   },
   async testProvider(provider: AiProviderConfig): Promise<ProviderTestResult> {
     await new Promise((resolve) => window.setTimeout(resolve, 700));
-    const existing = mockState.providers.find((item) => item.id === provider.id);
-    const ok = Boolean(
-      (provider.apiKey || existing?.apiKeyRef) && provider.baseUrl && provider.model
-    );
-    return {
-      ok,
-      message: ok ? '连接成功，结构化输出正常' : '请填写 API Key、Base URL 和模型名',
-      latencyMs: 684,
-      structuredOutput: ok,
-      visionSupported: ok,
-      visionMessage: ok ? '图片识别能力正常' : '未通过图片识别测试'
-    };
+    return mockConnection(provider);
   },
   async saveSettings(settings: AppSettings): Promise<AppSettings> {
     mockState.settings = structuredClone(settings);
@@ -1252,6 +1262,9 @@ export const browserBackend = {
       legacyDataDetected: false,
       lastUpdateCheckAt: mockState.settings.lastUpdateCheckAt
     };
+  },
+  async openDeepSeekKeys(): Promise<void> {
+    window.open('https://platform.deepseek.com/api_keys', '_blank', 'noopener,noreferrer');
   },
   async openGitHubIssues(): Promise<void> {
     window.open('https://github.com/kyle-kw/ai-job-app/issues', '_blank', 'noopener,noreferrer');

@@ -324,7 +324,13 @@ fn fit_job_inputs(job: &Job) -> Value {
 
 fn fit_provider_input(provider: Option<&AiProviderConfig>) -> Value {
     provider
-        .map(|value| json!({"id":value.id,"baseUrl":value.base_url,"model":value.model}))
+        .map(|value| {
+            if value.kind == "deepseek" {
+                json!({"deepseek": provider_fingerprint(value)})
+            } else {
+                json!({"id":value.id,"baseUrl":value.base_url,"model":value.model})
+            }
+        })
         .unwrap_or_else(|| json!("local-fit-v1"))
 }
 
