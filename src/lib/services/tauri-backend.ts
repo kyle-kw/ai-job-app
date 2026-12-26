@@ -246,6 +246,9 @@ export const tauriBackend = {
   async getAppInfo(): Promise<AppInfo> {
     return invoke('get_app_info');
   },
+  async openDeepSeekKeys(): Promise<void> {
+    return invoke('open_deepseek_keys');
+  },
   async openGitHubIssues(): Promise<void> {
     return invoke('open_github_issues');
   },

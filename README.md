@@ -22,7 +22,7 @@
 3. 首次启动时阅读并确认隐私与使用说明。
 4. 在首页查看本地岗位和最近市场观察。可先导入现有简历，或从空白模板建立主简历。
 5. 在首页或岗位库开始搜索。需要登录时，应用会打开 BOSS 专用 Chrome。请在 5 分钟内完成登录，验证成功后，专用窗口会自动关闭，抓取任务会继续。遇到验证码或接口限制时会停止并提示处理。
-6. 使用 AI 功能前，在设置中配置 OpenAI 兼容模型，填写 Base URL、模型名称和自己的 API Key，然后完成连接验证。本地基础匹配可直接使用。
+6. 在“设置 → AI 模型服务”选择 DeepSeek 官方 API 或自定义 OpenAI 兼容服务。DeepSeek 只需填写自己的 API Key，选择模型并设为默认，点击“验证并保存”。详见 [DeepSeek 测试使用手册](docs/DeepSeek测试使用手册.md)。本地基础匹配可直接使用。
 7. 从岗位详情创建或打开独立岗位简历，并记录投递状态和跟进备注。
 
 BOSS 列表抓取通过 Chrome CDP 监听页面自身的搜索响应，保留 API 返回的明文薪资；后续页通过滚动加载，最后一页会提前结束。每次最多抓取 5 页，岗位会逐条保存，已有完整详情的岗位会跳过详情抓取。登录检查、列表与详情的临时标签页默认在后台运行，需要人工登录时才打开前台页面。
@@ -48,7 +48,7 @@ BOSS 列表抓取通过 Chrome CDP 监听页面自身的搜索响应，保留 AP
 - `.aijobbackup` 是未加密的 SQLite 备份，包含简历和岗位数据，但不包含 API Key 或 BOSS Cookie。
 - 普通卸载默认保留用户数据。彻底卸载前，请在“设置 → 数据生命周期”执行“清除全部数据”。
 
-生产构建只提供自定义 OpenAI 兼容模型配置，不使用内置共享 Key。开发模式保留额外的模型预设用于本地调试。
+生产构建提供 DeepSeek 官方 API 和自定义 OpenAI 兼容服务，不使用内置共享 Key。开发模式保留额外的模型预设用于本地调试。
 
 详见 [PRIVACY.md](PRIVACY.md)、[TERMS.md](TERMS.md)、[SECURITY.md](SECURITY.md) 与 [SUPPORT.md](SUPPORT.md)。
 
@@ -112,7 +112,7 @@ npm run tauri:bundle
 npm run sidecar:build
 ```
 
-生产前端和 Tauri release 后端都会限制为自定义 OpenAI 兼容模型配置；`tauri:dev` 保留开发模式预设。
+生产前端和 Tauri release 后端均支持 DeepSeek 官方 API 和自定义 OpenAI 兼容服务。`tauri:dev` 保留开发模式预设。
 
 ## 发布
 

@@ -2,6 +2,7 @@ mod analytics;
 mod assistant;
 mod commands;
 mod db;
+mod deepseek;
 mod distribution;
 mod llm;
 mod models;
@@ -167,6 +168,7 @@ pub fn run() {
             assistant::retry_fit_batch,
             assistant::open_job_source,
             assistant::open_github_issues,
+            assistant::open_deepseek_keys,
             assistant::get_interview_preparation_state,
             assistant::generate_interview_preparation,
             assistant::get_report_competitiveness_state,

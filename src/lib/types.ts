@@ -241,7 +241,7 @@ export interface ResumePatch {
   status: 'pending' | 'accepted' | 'rejected';
 }
 
-export type ProviderKind = 'xiaomi' | 'custom';
+export type ProviderKind = 'xiaomi' | 'custom' | 'deepseek';
 
 export interface AiProviderConfig {
   id: string;

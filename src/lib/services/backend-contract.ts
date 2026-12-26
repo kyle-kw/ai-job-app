@@ -124,6 +124,7 @@ export interface Backend {
   testProvider(provider: AiProviderConfig): Promise<ProviderTestResult>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;
   getAppInfo(): Promise<AppInfo>;
+  openDeepSeekKeys(): Promise<void>;
   openGitHubIssues(): Promise<void>;
   checkForUpdate(manual?: boolean): Promise<AppUpdateInfo | null>;
   downloadAndInstallUpdate(onEvent: (event: UpdateEvent) => void): Promise<void>;
